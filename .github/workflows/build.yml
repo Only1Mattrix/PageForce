@@ -1,0 +1,70 @@
+# Builds every PageForce firmware role on each push and pull request.
+# Pushing a version tag (v1.2.0) also publishes a GitHub Release with:
+#   pageforce-firmware-<tag>.zip  the hub firmware store (manifests + images)
+#   pageforce-hub-<tag>.zip       the hub software (Python + web app)
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # needed to publish releases on tags
+
+jobs:
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.platformio
+            ~/.cache/pip
+          key: pio-${{ runner.os }}-${{ hashFiles('platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: pip install platformio
+
+      - name: Build all roles
+        run: pio run      # default_envs = every pager, repeater and modem target
+
+      - name: Check the firmware store
+        run: |
+          ls -R hub/firmware
+          for m in hub/firmware/*/manifest.json; do
+            python -c "import json,sys; m=json.load(open('$m')); print(m['env'], 'v%d' % m['fw_version'], [p['file'] for p in m['parts']])"
+          done
+
+      - name: Check the hub Python
+        run: |
+          pip install -r hub/requirements.txt
+          python -m py_compile hub/*.py scripts/*.py
+
+      - name: Package
+        run: |
+          TAG="${GITHUB_REF_NAME//\//-}"
+          zip -r "pageforce-firmware-${TAG}.zip" hub/firmware
+          zip -r "pageforce-hub-${TAG}.zip" hub -x "hub/firmware/*" "hub/config.json" "hub/devices.json" "*/__pycache__/*"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pageforce-build
+          path: "pageforce-*.zip"
+
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" pageforce-*.zip \
+            --title "PageForce $GITHUB_REF_NAME" --generate-notes
