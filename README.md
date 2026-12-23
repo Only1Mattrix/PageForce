@@ -1,0 +1,269 @@
+# PageForce
+
+LoRa e-paper pagers for a children's program. A teacher picks a pager number
+and a page type on their phone, the parent's pager buzzes and shows it, and
+the parent presses a button to acknowledge. PageForce is the product; the
+**FORCE Protocol** is the custom LoRa paging technology underneath it.
+
+```
+ teachers' phones --Wi-Fi--> hub (PC) --USB--> hub modem (V4) ~~FORCE~~> [repeaters (V4)] ~~> pagers (E290)
+```
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `include/force_protocol.h` | FORCE frame format and message kinds, shared by all firmware |
+| `include/force_radio.h` | FORCE radio profile (LoRa settings, default frequency) and SX1262 setup |
+| `include/heltec_v4_fem.h` | Heltec V4 amplifier (PA/LNA) control, shared by modem and repeater |
+| `include/pf_bitmaps.h` | 1-bit brand symbol and message icons for the E290 (generated) |
+| `include/pf_startup_e290.h` | E290 power-on splash, from the brand asset kit |
+| `src/pager/` | Pager firmware for the Vision Master E290 |
+| `src/repeater/` | Repeater firmware for the Heltec V4 |
+| `src/modem/` | Hub modem firmware: USB serial <-> LoRa passthrough |
+| `hub/hub.py` | The hub: console, delivery tracking, starts the web app and station |
+| `hub/web.py`, `hub/web/` | Teacher phone app, hub station page, classroom sign |
+| `hub/station.py` | Setup station: firmware store, USB flasher, device registry |
+| `hub/web/assets/` | Brand assets: vector logos, app icons, fonts, icons, design tokens (`pageforce.css`) |
+| `hub/config.example.json` | Frequency, staff PIN, rooms, page actions; copy to `config.json` |
+| `scripts/export_firmware.py` | Copies each PlatformIO build into the hub's firmware store |
+| `scripts/make_pager_bitmaps.py` | Regenerates `pf_bitmaps.h` from the brand assets |
+| `boards/`, `variants/` | Board definitions for the Heltec boards |
+
+## Setting up
+
+### 1. Install the tools
+- VS Code with the **PlatformIO IDE** extension
+- Python 3, then from the `hub` folder: `pip install -r requirements.txt`
+  (pyserial, segno for QR codes, esptool for flashing)
+
+### 2. Build the firmware
+Open `D:\PageForce` in VS Code and click PlatformIO's **Build** (the check
+mark in the bottom bar). It builds every role (pager, repeater, modem) and
+copies each one into `hub\firmware\`, the hub's firmware store. The first
+build downloads the ESP32 toolchain and takes several minutes.
+
+### 3. Configure the hub
+Copy `hub\config.example.json` to `hub\config.json` and edit it:
+- `staff_pin`: the PIN teachers type on their phones. **Change it**; parents
+  are on the same Wi-Fi.
+- `rooms`: the classrooms teachers pick from.
+- `actions`: the wording the pager shows for each page type, and the General
+  Message choices.
+- `frequency_mhz`: leave at 917.5 unless you have interference (see below).
+- `public_url` (optional): the address for the QR code, if the hub PC's
+  automatic address isn't the right one.
+
+### 4. Flash the hub modem
+The modem is a Heltec V4 plugged into the hub PC. With it plugged in (antenna
+on), start the station without a modem:
+
+```
+cd hub
+python hub.py --station-only
+```
+
+The **hub station** opens in this PC's browser. Go to **Set up devices**,
+pick role **Hub modem** on the V4's card and click **Flash & set up**. When it
+says Ready, close the hub (Ctrl+C).
+
+### 5. Run the hub
+
+```
+python hub.py COM5          (the modem's port)
+```
+
+The console prints a QR code, and the hub station opens in the browser with
+the teacher QR code, a live board of pages and check-ins, and the setup tab.
+
+### 6. Set up pagers and repeaters
+Plug each pager or repeater into the hub PC by USB (antenna on, any serial
+monitor closed). On **Set up devices** each board shows what it's running:
+
+- **No PageForce firmware** (new, or running MeshCore/Meshtastic): choose the
+  role, check the number (the station suggests the next free one) and click
+  **Flash & set up**.
+- **Update available** or **Wrong frequency**: click **Flash & set up** or
+  **Set up only**. A pager keeps its number through an update.
+
+The station handles the E290's USB quirk (it reboots into download mode on a
+different COM port), refuses firmware built for the wrong board (it checks the
+chip's PSRAM: V4 = 2 MB, V4-R8 and E290 = 8 MB), sets the number and
+frequency, and records the board in `hub\devices.json` by its MAC address.
+
+The station page and flashing only work from the hub PC itself; requests from
+other machines on the network are refused.
+
+### 7. Teachers
+Print a sign for each classroom: **Print classroom sign** on the hub station.
+Teachers scan it, sign in with the staff PIN and add the page to their home
+screen. Then: pick the room once, enter the pager number from the child's name
+tag, tap the page type, confirm. The list below shows each page go *Sending*
+-> *Delivered* -> *On their way*, or *No response* / *Not delivered* when
+someone needs to go and find the parent.
+
+The hub PC needs a fixed address (a DHCP reservation, or `public_url`) so the
+QR codes keep working. Windows asks whether to allow Python through the
+firewall the first time; allow it on **private** networks.
+
+## Builds and releases
+The GitHub repository is [Only1Mattrix/PageForce](https://github.com/Only1Mattrix/PageForce).
+Every push builds all firmware roles in GitHub Actions
+(`.github/workflows/build.yml`). To publish a release, bump `PF_FW_VERSION`
+in `platformio.ini` if firmware changed, then tag it:
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+The release gets `pageforce-firmware-<tag>.zip` (the hub's firmware store)
+and `pageforce-hub-<tag>.zip` (the hub software).
+
+## Page types
+The teacher app's four actions follow the PageForce design package. The pager
+shows the type's icon and label; emergencies are drawn inverted (white on
+black) and get a stronger buzz pattern.
+
+| Action | Color | Pager shows | FORCE kind |
+|---|---|---|---|
+| Page Parent | Force Orange | chat icon, PAGE | 0 |
+| Emergency Page | Alert Red | warning icon, EMERGENCY, inverted | 1 (urgent) |
+| Needs Clothes | Info Purple | shirt icon, NEEDS CLOTHES | 2 |
+| General Message | Slate | info icon, MESSAGE | 3 |
+
+## Branding
+Visuals follow the PageForce Media Package and the **Production Asset Kit
+v1.0** (December 2026):
+- **Logos** (`hub/web/assets/logo/`) are the kit's vector masters, used as-is:
+  `pageforce-primary-dark-no-tm.svg` in the app and station headers (the kit
+  omits TM at small sizes), `pageforce-primary-dark.svg` on the sign-in
+  screen, `pageforce-on-light.svg` on the printed sign.
+- **App icons** (`assets/icons-app/`, `favicon.ico`) are the kit's dark app
+  icons; `pageforce.webmanifest` lets Android add the teacher app to the home
+  screen with them, and iPhones use the 180 px touch icon.
+- **Design tokens** (`--pf-midnight`, `--pf-orange`, ..., `--pf-slate`) match
+  the kit's `pageforce-tokens.css`, in `hub/web/assets/pageforce.css` with the
+  contrast rules: Midnight Navy text on orange, sky, green and red; white on
+  red and purple only as large bold text; white on slate.
+- **Fonts**: Space Grotesk (headings), Inter (interface), JetBrains Mono (pager
+  IDs, ports, logs), bundled in `hub/web/assets/fonts/` (SIL OFL) so phones
+  don't need internet access.
+- **Icons**: `hub/web/assets/icons.svg`, simple outline icons on a 24 px grid,
+  shared by the web pages and the pager.
+- **E290 pager** (black and white): power-on splash is the kit's
+  `e290-landscape-296x128.h` (`include/pf_startup_e290.h`); the idle screen
+  shows the kit's monochrome symbol with the pager number; pages show the
+  type's icon. `include/pf_bitmaps.h` is generated by
+  `python scripts/make_pager_bitmaps.py` (needs `pip install cairosvg pillow`)
+  from `icons.svg` and `logo/pageforce-symbol-black.svg`.
+
+## Hub console
+`page`, `urgent`, `clothes`, `message` (`<id> <text>`), `assign 1 Smith
+family`, `clear 1`, `cancel 1`, `pagers` (last check-in from each pager and
+repeater), `freq`, `raw` (print every frame).
+
+## Repeaters
+Put a repeater between the hub and an area with a weak signal; it relays
+FORCE frames both ways. Set it up on the station as role **Repeater**. Its LED
+blinks three times at power-up and flashes on every relay. The station's Live
+tab shows whether each pager is reached `direct` or `via R1`, and how much
+each repeater relays. Up to three repeaters can be chained.
+
+## Frequency
+FORCE defaults to **917.5 MHz** (the channel spans 917.25-917.75), clear of
+the US defaults for other systems in the 902-928 MHz band:
+
+| System | US default(s) |
+|---|---|
+| LoRaWAN US915 | uplinks 902.3-914.9, downlinks 923.3-927.5 |
+| Meshtastic | LongFast 906.875, MediumFast 913.125, MediumSlow 914.875, ShortFast 918.875, ShortSlow 920.625 |
+| MeshCore | 910.525 (USA/Canada recommended) |
+| Z-Wave | 908.42, 916.0; Long Range 912.0, 920.0 |
+
+To move, change `frequency_mhz` in `config.json`. The hub sets its modem at
+startup; the station flags every pager and repeater on the wrong frequency,
+and **Set up only** fixes it. Valid range 902.25-927.75 MHz.
+
+## The FORCE protocol (v1)
+
+FORCE runs on raw LoRa. Every frame is a 13-byte header plus a payload,
+little-endian.
+
+### Radio profile
+
+| Setting | Value | Why |
+|---|---|---|
+| Frequency | 917.5 MHz default, adjustable | See [Frequency](#frequency) |
+| Bandwidth | 500 kHz | FCC 15.247 single-channel rule; short airtime |
+| Spreading factor | 9 | Plenty for one building; ~50 ms per frame |
+| Coding rate | 4/5 | |
+| Sync word | 0x12 (private) | |
+| Preamble | 16 symbols | |
+
+### Header (13 bytes)
+
+| Offset | Size | Field | Notes |
+|---|---|---|---|
+| 0 | 1 | version | 1 |
+| 1 | 2 | net_id | 0x4643 ("FC"); frames from other networks are ignored |
+| 3 | 1 | type | see below |
+| 4 | 2 | src | original sender: 0x0000 hub, 0x0001-0x0EFF pagers, 0x0F01-0x0FFF repeaters R1-R255 |
+| 6 | 2 | dst | 0xFFFF = broadcast |
+| 8 | 2 | seq | per-sender counter; new value for every frame, including retries |
+| 10 | 1 | hops | relays remaining; starts at 3 |
+| 11 | 2 | via | last repeater to relay it, or 0xFFFF if direct |
+
+### Frame types
+
+| Type | Name | Direction | Payload |
+|---|---|---|---|
+| 0x01 | PAGE | hub -> pager | msg_id(2), kind(1: see [Page types](#page-types)), text (ASCII, up to 80) |
+| 0x02 | ACK_RX | pager -> hub | msg_id(2), rssi(i16), snr(i8): sent automatically on receipt |
+| 0x03 | ACK_USER | pager -> hub | msg_id(2): parent pressed the button |
+| 0x04 | STATUS | node -> hub | batt_mv(2), uptime_s(4), last_rssi(i16), fw(1); repeaters add relayed(4). About once a minute |
+| 0x05 | ASSIGN | hub -> pager | text, e.g. "Smith family" |
+| 0x06 | CLEAR | hub -> pager | none; back to idle |
+| 0x07 | CANCEL | hub -> pager | msg_id(2) |
+
+### Delivery rules
+- The hub resends a PAGE every 2 s until it hears ACK_RX, up to 5 tries.
+  After that it reports **NOT DELIVERED** and keeps trying every 30 s.
+- Once delivered, the hub re-pages every 30 s until ACK_USER, and reports
+  **NO RESPONSE** after 120 s so someone can go find the parent.
+- A pager that gets a repeat of a page it already acknowledged answers with
+  ACK_USER again, so a lost acknowledgement fixes itself on the next re-page.
+- Pagers reply after a random 120-300 ms delay; repeaters relay after a random
+  10-60 ms delay with listen-before-talk. Relays finish before pagers answer,
+  and the randomness keeps simultaneous senders apart. Broadcast pages aren't
+  acknowledged.
+
+### Relaying (managed flooding)
+LoRa itself has no mesh, so FORCE does it. A repeater rebroadcasts a frame
+when it's on our network, wasn't sent by that repeater, hasn't been seen
+before (same `src` + `seq` within 30 s) and has `hops` > 0. It decrements
+`hops`, sets `via` to itself and leaves everything else unchanged. Pagers and
+the hub drop duplicate copies the same way. Pagers never relay.
+
+### Device console (USB serial, 115200)
+Pagers and repeaters accept `id <n>`, `freq <MHz>` and `info`; the modem
+accepts `PING`, `INFO`, `FREQ <MHz>` and `TX <hex>`. Every role answers
+`info` with a machine-readable line the station uses:
+`INFO role=pager board=VM-E290 fw=3 id=7 freq=917.500 batt=4012 mac=aa:bb:...`
+
+### Firmware versions
+`PF_FW_VERSION` in `platformio.ini` is the firmware version for every role.
+Bump it when firmware changes so the station shows **Update available**.
+
+### Not in v1 yet
+- **Security**: frames are plaintext. v2 adds an AES-CMAC tag and replay
+  counter before this leaves the bench.
+- Acknowledgement for ASSIGN / CLEAR / CANCEL (the hub sends them twice).
+- Teacher sign-in is a shared PIN over plain HTTP on the church network.
+- Update rollout from GitHub Releases, vibration motor (`PF_VIBE` in
+  `platformio.ini`), power tuning, Planning Center roster.
+
+## Credits
+Board definitions, pin maps and the V4 front-end (PA/LNA) control sequence
+come from [MeshCore](https://github.com/meshcore-dev/MeshCore) (MIT). Fonts
+are SIL Open Font License. See `NOTICE.md`.

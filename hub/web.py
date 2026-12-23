@@ -1,0 +1,403 @@
+"""PageForce teacher web app: lets teachers page parents from their phones.
+
+Started by hub.py. Serves one page (web/index.html) and a small JSON API on
+the church network. Staff sign in with the shared staff PIN from
+config.json; parents are on the same Wi-Fi, so every API call needs a
+signed-in session.
+
+Python standard library only (no Flask), so the hub PC needs nothing extra.
+"""
+from __future__ import annotations
+
+import http.cookies
+import json
+import pathlib
+import secrets
+import socket
+import threading
+import time
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import force_proto as fp
+
+HERE = pathlib.Path(__file__).resolve().parent
+INDEX = HERE / "web" / "index.html"
+STATION = HERE / "web" / "station.html"
+ASSETS = HERE / "web" / "assets"
+ASSET_TYPES = {".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
+               ".txt": "text/plain; charset=utf-8", ".css": "text/css; charset=utf-8",
+               ".webmanifest": "application/manifest+json"}
+SIGN = HERE / "web" / "sign.html"
+LOCAL_IPS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
+
+SESSION_HOURS = 12
+MAX_BAD_PINS = 5            # per client IP ...
+LOCKOUT_SECONDS = 60        # ... then locked out this long
+
+
+def teacher_url(cfg: dict) -> str:
+    """Address teachers' phones should open. config.json `public_url` wins;
+    otherwise this PC's LAN address."""
+    if cfg.get("public_url"):
+        return str(cfg["public_url"]).rstrip("/")
+    port = int(cfg.get("web_port", 8080))
+    addrs = lan_addresses()
+    return f"http://{addrs[0] if addrs else 'localhost'}:{port}"
+
+
+def qr_svg(text: str, scale: int = 8) -> str | None:
+    try:
+        import segno
+    except ImportError:
+        return None
+    # omitsize: viewBox instead of fixed width/height, so CSS can scale it
+    return segno.make(text, error="m").svg_inline(scale=scale, border=2, dark="#000", light="#fff", omitsize=True)
+
+
+def print_terminal_qr(text: str):
+    try:
+        import segno
+        segno.make(text, error="m").terminal(compact=True)
+    except Exception:            # missing segno, or a console without Unicode block characters
+        pass
+
+
+class WebApp:
+    def __init__(self, hub, cfg: dict, station=None):
+        self.hub = hub
+        self.cfg = cfg
+        self.station = station
+        self.sessions: dict[str, float] = {}           # token -> expiry
+        self.bad_pins: dict[str, list[float]] = {}     # ip -> failure times
+        self.lock = threading.Lock()
+
+    # ---------------------------------------------------------------- auth
+
+    def login(self, ip: str, pin: str) -> str | None:
+        now = time.time()
+        with self.lock:
+            fails = [t for t in self.bad_pins.get(ip, []) if now - t < LOCKOUT_SECONDS]
+            self.bad_pins[ip] = fails
+            if len(fails) >= MAX_BAD_PINS:
+                return None
+            if not secrets.compare_digest(str(pin), str(self.cfg["staff_pin"])):
+                fails.append(now)
+                return None
+            token = secrets.token_urlsafe(24)
+            self.sessions[token] = now + SESSION_HOURS * 3600
+            return token
+
+    def locked_out(self, ip: str) -> bool:
+        now = time.time()
+        with self.lock:
+            return len([t for t in self.bad_pins.get(ip, []) if now - t < LOCKOUT_SECONDS]) >= MAX_BAD_PINS
+
+    def valid(self, token: str | None) -> bool:
+        if not token:
+            return False
+        with self.lock:
+            exp = self.sessions.get(token)
+            if exp and exp > time.time():
+                return True
+            self.sessions.pop(token, None)
+            return False
+
+    def logout(self, token: str | None):
+        with self.lock:
+            self.sessions.pop(token or "", None)
+
+    # ---------------------------------------------------------------- actions
+
+    @staticmethod
+    def clean(text: str, limit: int) -> str:
+        """Printable ASCII only (the pager's fonts), collapsed spaces, trimmed."""
+        text = "".join(c if 32 <= ord(c) < 127 else " " for c in str(text))
+        return " ".join(text.split())[:limit]
+
+    @staticmethod
+    def compose(child: str, room: str, message: str) -> str:
+        """'Emma - Toddlers - Please come to the classroom', trimmed to fit."""
+        parts = [s.strip() for s in (child, room, message) if s and s.strip()]
+        text = " - ".join(parts)
+        return text[: fp.MAX_TEXT]
+
+    def send_page(self, body: dict, ip: str) -> dict:
+        try:
+            pager = int(body.get("pager", 0))
+        except (TypeError, ValueError):
+            raise ValueError("Pager number must be a number")
+        if not fp.is_pager(pager):
+            raise ValueError("Pager number must be 1-3839")
+        import hub as hub_mod
+        acts = hub_mod.actions(self.cfg)
+        kind = str(body.get("kind", ""))
+        if kind not in acts:
+            raise ValueError("Pick what kind of page to send")
+        if kind == "general":
+            message = self.clean(body.get("message", ""), 48)
+            allowed = acts["general"].get("choices", [])
+            if not message:
+                raise ValueError("Pick or type a message")
+            if message not in allowed and not acts["general"].get("allow_custom", True):
+                raise ValueError("Pick one of the listed messages")
+        else:
+            message = acts[kind]["text"]
+        rooms = self.cfg.get("rooms", [])
+        room = self.clean(body.get("room", ""), 24)
+        if rooms and room not in rooms:
+            raise ValueError("Pick your room")
+        child = self.clean(body.get("child", ""), 24)
+        text = self.compose(child, room, message)
+        p = self.hub.page(pager, text, fp.KINDS[kind],
+                          room=room, child=child, sender=f"{room or 'web'} @ {ip}")
+        return p.to_dict()
+
+
+def make_handler(app: WebApp):
+    class Handler(BaseHTTPRequestHandler):
+        server_version = "PageForce"
+
+        def log_message(self, fmt, *args):     # keep the console quiet
+            pass
+
+        # -------------------------------------------------------- helpers
+
+        @property
+        def ip(self) -> str:
+            return self.client_address[0]
+
+        def _token(self) -> str | None:
+            c = http.cookies.SimpleCookie(self.headers.get("Cookie", ""))
+            return c["pf_session"].value if "pf_session" in c else None
+
+        def _json(self, code: int, obj, cookie: str | None = None):
+            data = json.dumps(obj).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Length", str(len(data)))
+            if cookie is not None:
+                self.send_header("Set-Cookie", cookie)
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _body(self) -> dict:
+            if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+                raise ValueError("expected JSON")       # also blocks simple cross-site form posts
+            n = int(self.headers.get("Content-Length", 0) or 0)
+            if n > 4096:
+                raise ValueError("request too large")
+            return json.loads(self.rfile.read(n) or b"{}")
+
+        def _local(self) -> bool:
+            """Station pages and flashing are only for someone at the hub PC."""
+            if self.ip in LOCAL_IPS:
+                return True
+            self._json(HTTPStatus.FORBIDDEN, {"error": "Only available on the hub PC"})
+            return False
+
+        def _file(self, path: pathlib.Path, ctype: str = "text/html; charset=utf-8", cache: str = "no-store"):
+            data = path.read_bytes()
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", cache)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authed(self) -> bool:
+            if app.valid(self._token()):
+                return True
+            self._json(HTTPStatus.UNAUTHORIZED, {"error": "Please sign in"})
+            return False
+
+        # -------------------------------------------------------- routes
+
+        def do_GET(self):
+            path = self.path.split("?", 1)[0]
+            if path in ("/", "/index.html"):
+                self._file(INDEX)
+            elif path.startswith("/assets/"):
+                # Brand fonts, logo and icons; public, since the sign-in page uses them
+                name = path[len("/assets/"):]
+                target = (ASSETS / name).resolve()
+                if (ASSETS.resolve() in target.parents and target.is_file()
+                        and target.suffix in ASSET_TYPES):
+                    self._file(target, ASSET_TYPES[target.suffix], "public, max-age=86400")
+                else:
+                    self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+            elif path == "/favicon.ico":
+                self._file(ASSETS / "favicon.ico", "image/x-icon", "public, max-age=86400")
+            elif path.startswith("/station"):
+                if self._local():
+                    self._station_get(path)
+            elif path == "/api/session":
+                self._json(HTTPStatus.OK, {"signed_in": app.valid(self._token())})
+            elif path == "/api/config":
+                if self._authed():
+                    import hub as hub_mod
+                    self._json(HTTPStatus.OK, {"rooms": app.cfg.get("rooms", []),
+                                               "actions": hub_mod.actions(app.cfg)})
+            elif path == "/api/pages":
+                if self._authed():
+                    from urllib.parse import parse_qs, urlparse
+                    room = parse_qs(urlparse(self.path).query).get("room", [None])[0]
+                    self._json(HTTPStatus.OK, {"now": time.time(),
+                                               "pages": app.hub.snapshot_pages(room or None)})
+            elif path == "/api/nodes":
+                if self._authed():
+                    with app.hub.lock:
+                        nodes = [{"name": fp.node_name(a), "addr": a, **s}
+                                 for a, s in sorted(app.hub.status.items())]
+                    self._json(HTTPStatus.OK, {"now": time.time(), "nodes": nodes})
+            else:
+                self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        # -------------------------------------------------------- station (hub PC only)
+
+        def _station_get(self, path: str):
+            from urllib.parse import parse_qs, urlparse
+            q = parse_qs(urlparse(self.path).query)
+            st = app.station
+            if path in ("/station", "/station/"):
+                return self._file(STATION)
+            if path == "/station/sign":
+                return self._file(SIGN)
+            if path == "/station/api/overview":
+                url = teacher_url(app.cfg)
+                modem = app.hub.modem
+                with app.hub.lock:
+                    nodes = [{"name": fp.node_name(a), "addr": a, **s}
+                             for a, s in sorted(app.hub.status.items())]
+                return self._json(HTTPStatus.OK, {
+                    "now": time.time(), "teacher_url": url, "qr_svg": qr_svg(url),
+                    "modem": {"board": getattr(modem, "board", None), "freq": getattr(modem, "freq", None),
+                              "port": getattr(getattr(modem, "ser", None), "port", None)},
+                    "frequency_mhz": app.cfg.get("frequency_mhz"),
+                    "pages": app.hub.snapshot_pages(limit=40), "nodes": nodes,
+                    "rooms": app.cfg.get("rooms", []),
+                })
+            if st is None:
+                return self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Setup station unavailable"})
+            if path == "/station/api/devices":
+                devices = st.scan(force=q.get("force", ["0"])[0] == "1")
+                for d in devices:
+                    info = d.get("info") or {}
+                    role = info.get("role") or "pager"
+                    d["suggested_role"] = role
+                    d["suggested_id"] = st.suggest_id(role, info.get("mac")) if role != "modem" else None
+                return self._json(HTTPStatus.OK, {"devices": devices})
+            if path == "/station/api/firmware":
+                import station as station_mod
+                return self._json(HTTPStatus.OK, {"firmware": station_mod.list_firmware(),
+                                                  "registry": st.registry.all()})
+            if path == "/station/api/suggest":
+                role = q.get("role", ["pager"])[0]
+                return self._json(HTTPStatus.OK, {"id": st.suggest_id(role, q.get("mac", [None])[0])})
+            if path == "/station/api/job":
+                job = st.jobs.get(q.get("id", [""])[0])
+                if not job:
+                    return self._json(HTTPStatus.NOT_FOUND, {"error": "no such job"})
+                return self._json(HTTPStatus.OK, job.to_dict())
+            return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def _station_post(self, path: str, body: dict):
+            import station as station_mod
+            st = app.station
+            if st is None:
+                return self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Setup station unavailable"})
+            if path == "/station/api/job":
+                try:
+                    want = body.get("id")
+                    job = st.start_job(str(body.get("port", "")), str(body.get("action", "")),
+                                       body.get("env") or None, str(body.get("role", "")),
+                                       int(want) if want not in (None, "") else None)
+                except (station_mod.StationError, ValueError) as e:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+                return self._json(HTTPStatus.OK, job.to_dict())
+            return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def do_POST(self):
+            path = self.path.split("?", 1)[0]
+            try:
+                body = self._body()
+            except (ValueError, json.JSONDecodeError) as e:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+
+            if path == "/api/login":
+                if app.locked_out(self.ip):
+                    return self._json(HTTPStatus.TOO_MANY_REQUESTS,
+                                      {"error": "Too many wrong PINs - wait a minute"})
+                token = app.login(self.ip, str(body.get("pin", "")))
+                if not token:
+                    return self._json(HTTPStatus.UNAUTHORIZED, {"error": "Wrong PIN"})
+                cookie = (f"pf_session={token}; HttpOnly; SameSite=Strict; Path=/; "
+                          f"Max-Age={SESSION_HOURS * 3600}")
+                return self._json(HTTPStatus.OK, {"ok": True}, cookie)
+
+            if path.startswith("/station/"):
+                if self._local():
+                    self._station_post(path, body)
+                return
+
+            if path == "/api/logout":
+                app.logout(self._token())
+                return self._json(HTTPStatus.OK, {"ok": True},
+                                  "pf_session=; Max-Age=0; Path=/; HttpOnly; SameSite=Strict")
+
+            if not self._authed():
+                return
+            try:
+                if path == "/api/page":
+                    return self._json(HTTPStatus.OK, app.send_page(body, self.ip))
+                if path == "/api/cancel":
+                    ok = app.hub.cancel(int(body.get("pager", 0)), int(body.get("msg_id", 0)))
+                    return self._json(HTTPStatus.OK if ok else HTTPStatus.CONFLICT,
+                                      {"ok": ok} if ok else {"error": "That page is no longer open"})
+            except ValueError as e:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
+            self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+    return Handler
+
+
+def lan_addresses() -> list[str]:
+    """Best guess at the addresses phones on the church Wi-Fi can reach."""
+    addrs = set()
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.connect(("10.255.255.255", 1))          # no traffic sent; picks the LAN interface
+        addrs.add(s.getsockname()[0])
+        s.close()
+    except OSError:
+        pass
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addrs.add(info[4][0])
+    except OSError:
+        pass
+    return sorted(a for a in addrs if not a.startswith("127."))
+
+
+def start(hub, cfg: dict, host: str = "0.0.0.0", station=None, open_browser: bool = True) -> ThreadingHTTPServer:
+    if str(cfg.get("staff_pin", "")) in ("", "1234", "change-me"):
+        hub._log("WARNING: staff_pin is the default - set your own in config.json")
+    app = WebApp(hub, cfg, station)
+    port = int(cfg.get("web_port", 8080))
+    srv = ThreadingHTTPServer((host, port), make_handler(app))
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+
+    url = teacher_url(cfg)
+    hub._log(f"teacher paging app: {url}  (scan the QR code)")
+    print_terminal_qr(url)
+    station_url = f"http://localhost:{port}/station"
+    hub._log(f"hub station (this PC only): {station_url}")
+    if open_browser:
+        try:
+            import webbrowser
+            webbrowser.open(station_url)
+        except Exception:
+            pass
+    return srv

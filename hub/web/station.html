@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PageForce Hub</title>
+<link rel="stylesheet" href="/assets/pageforce.css">
+<link rel="icon" href="/assets/favicon.ico" sizes="any">
+<link rel="icon" href="/assets/icons-app/pageforce-app-icon-dark.svg" type="image/svg+xml">
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 var(--font-ui); background: var(--pf-cloud); color: var(--pf-midnight); }
+  header { background: var(--pf-midnight); color: #fff; padding: 0 24px; display: flex; align-items: center; gap: 22px; height: 64px;
+           border-top: 5px solid var(--pf-orange); }
+  header .lockup { height: 40px; width: auto; display: block; margin-left: -8px; }
+  header .tag { font: 600 12px var(--font-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--pf-slate-400); margin-left: -8px; }
+  header .modem { margin-left: auto; font-size: 13px; color: var(--pf-slate-300); display: flex; align-items: center; gap: 8px; }
+  header .modem .mono { color: #fff; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
+  nav { display: flex; gap: 4px; }
+  nav button { background: transparent; color: var(--pf-slate-300); border: 0; padding: 9px 14px; border-radius: 10px; font: 600 15px var(--font-ui);
+               cursor: pointer; display: flex; align-items: center; gap: 8px; }
+  nav button.on { background: var(--pf-slate-800); color: #fff; box-shadow: inset 0 -2px 0 var(--pf-orange); }
+  main { padding: 22px 24px; display: grid; grid-template-columns: 330px 1fr; gap: 20px; align-items: start; max-width: 1500px; }
+  .card { background: #fff; border-radius: 16px; padding: 20px; border: 1px solid var(--pf-slate-200); }
+  .card + .card { margin-top: 20px; }
+  h2 { margin: 0 0 14px; font: 600 17px var(--font-display); color: var(--pf-midnight); }
+  .qr { text-align: center; background: var(--pf-midnight); color: #fff; border: 0; }
+  .qr h2 { color: #fff; }
+  .qr .box { background: #fff; border-radius: 14px; padding: 10px; display: inline-block; width: 100%; max-width: 270px; }
+  .qr .box svg { width: 100%; height: auto; display: block; }
+  .qr .big { font: 700 21px var(--font-display); margin: 14px 0 2px; }
+  .qr .url { font: 500 14px var(--font-mono); color: var(--pf-sky); word-break: break-all; }
+  .btn { display: inline-flex; align-items: center; gap: 8px; border: 0; border-radius: 10px; padding: 10px 15px; font: 700 14px var(--font-ui);
+         cursor: pointer; background: var(--pf-orange); color: var(--pf-midnight); text-decoration: none; }
+  .btn.ghost { background: transparent; color: inherit; box-shadow: inset 0 0 0 1.5px var(--pf-slate-300); }
+  .qr .btn.ghost { color: #fff; box-shadow: inset 0 0 0 1.5px var(--pf-slate-600); }
+  .btn:disabled { opacity: .45; cursor: default; }
+  table { width: 100%; border-collapse: collapse; }
+  th { text-align: left; font: 600 11px var(--font-ui); text-transform: uppercase; letter-spacing: .08em; color: var(--pf-slate-500); padding: 6px 10px; border-bottom: 1px solid var(--pf-slate-200); }
+  td { padding: 11px 10px; border-bottom: 1px solid var(--pf-slate-200); vertical-align: middle; }
+  tr:last-child td { border-bottom: 0; }
+  td.kindcell { border-left: 4px solid var(--kind); font-weight: 600; }
+  .muted { color: var(--pf-slate-500); } .small { font-size: 13px; }
+  .empty { color: var(--pf-slate-500); padding: 16px 0; text-align: center; }
+  .stale { color: #C2410C; font-weight: 600; }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 6px 12px; font-size: 14px; }
+  .kv b { font-weight: 600; }
+
+  .dev { border: 1px solid var(--pf-slate-200); border-radius: 14px; padding: 16px; margin-bottom: 12px; background: #fff; }
+  .dev .top { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .dev .port { font: 600 15px var(--font-mono); background: var(--pf-cloud); padding: 3px 8px; border-radius: 7px; }
+  .dev .what { font-weight: 700; }
+  .dev form { display: flex; gap: 12px; align-items: end; flex-wrap: wrap; margin-top: 14px; }
+  .dev label { display: block; font: 600 11px var(--font-ui); color: var(--pf-slate-500); text-transform: uppercase; letter-spacing: .08em; margin-bottom: 5px; }
+  .dev select, .dev input { font: 15px var(--font-ui); padding: 9px 11px; border: 1px solid var(--pf-slate-300); border-radius: 9px; background: #fff; color: var(--pf-midnight); }
+  .dev input[type=number] { width: 96px; font-family: var(--font-mono); }
+  .bar { height: 8px; background: var(--pf-slate-200); border-radius: 99px; overflow: hidden; margin: 12px 0 6px; }
+  .bar > div { height: 100%; background: var(--pf-sky); width: 0; transition: width .3s; }
+  .bar.ok > div { background: var(--pf-success); } .bar.bad > div { background: var(--pf-alert); }
+  .log { font: 12px/1.5 var(--font-mono); background: var(--pf-midnight); color: var(--pf-slate-300); border-radius: 10px; padding: 12px; max-height: 200px; overflow: auto; white-space: pre-wrap; margin-top: 8px; }
+  details summary { cursor: pointer; color: var(--pf-slate-500); font-size: 13px; margin-top: 6px; }
+  .note { background: #FFF7ED; border: 1px solid #FED7AA; color: #7C2D12; border-radius: 12px; padding: 11px 14px; font-size: 14px; margin-bottom: 12px; }
+  .ok-text { color: #15803D; font-weight: 700; display: inline-flex; gap: 6px; align-items: center; }
+  .bad-text { color: #B91C1C; font-weight: 700; }
+  .flag { display: inline-flex; align-items: center; gap: 5px; font: 700 12px var(--font-ui); padding: 4px 9px; border-radius: 999px; }
+  .flag.update { background: #FFEDD5; color: #9A3412; } .flag.bad { background: #FEE2E2; color: #991B1B; }
+</style>
+</head>
+<body>
+<header>
+  <img class="lockup" src="/assets/logo/pageforce-primary-dark-no-tm.svg" alt="PageForce">
+  <span class="tag">Hub</span>
+  <nav>
+    <button data-tab="live" class="on" type="button"><svg class="icon"><use href="/assets/icons.svg#tower"/></svg>Live</button>
+    <button data-tab="setup" type="button"><svg class="icon"><use href="/assets/icons.svg#usb"/></svg>Set up devices</button>
+  </nav>
+  <div class="modem" id="modem"></div>
+</header>
+
+<main>
+  <aside>
+    <div class="card qr">
+      <h2>Teachers</h2>
+      <div class="box" id="qr"></div>
+      <div class="big">Scan to page a parent</div>
+      <div class="url" id="url"></div>
+      <div style="margin-top:16px"><a class="btn ghost" href="/station/sign" target="_blank"><svg class="icon"><use href="/assets/icons.svg#print"/></svg>Print classroom sign</a></div>
+    </div>
+    <div class="card">
+      <h2>FORCE network</h2>
+      <div class="small" id="netinfo"></div>
+    </div>
+  </aside>
+
+  <section>
+    <!-- LIVE -->
+    <div id="tab-live">
+      <div class="card">
+        <h2>Recent pages</h2>
+        <table><thead><tr><th>Type</th><th>Pager</th><th>Room</th><th>Message</th><th>Sent</th><th>Path</th><th>Status</th></tr></thead>
+          <tbody id="pages"></tbody></table>
+      </div>
+      <div class="card">
+        <h2>Pagers and repeaters</h2>
+        <table><thead><tr><th>Device</th><th>Last check-in</th><th>Battery</th><th>Signal</th><th>Path</th><th>Relayed</th></tr></thead>
+          <tbody id="nodes"></tbody></table>
+      </div>
+    </div>
+
+    <!-- SETUP -->
+    <div id="tab-setup" class="hidden">
+      <div class="card">
+        <div style="display:flex;align-items:center;gap:10px;margin-bottom:10px">
+          <h2 style="margin:0;flex:1">Plugged-in devices</h2>
+          <button class="btn ghost" id="rescan" type="button">Rescan</button>
+        </div>
+        <div id="nofw" class="note hidden">The firmware store is empty. In VS Code, open the PageForce folder and click PlatformIO's <b>Build</b>; every build is copied to <code>hub\firmware\</code> automatically.</div>
+        <div id="devices"><div class="empty">Looking for devices…</div></div>
+        <div class="muted small">Plug a pager or repeater into this PC by USB. Antenna on first. Close any serial monitor that has the port open.</div>
+      </div>
+      <div class="card">
+        <h2>Firmware store</h2>
+        <table><thead><tr><th>Firmware</th><th>Role</th><th>Board</th><th>Version</th><th>Built</th></tr></thead><tbody id="fw"></tbody></table>
+      </div>
+      <div class="card">
+        <h2>Registered devices</h2>
+        <table><thead><tr><th>Device</th><th>Board</th><th>Firmware</th><th>Frequency</th><th>MAC</th><th>Last set up</th></tr></thead><tbody id="reg"></tbody></table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let tab = 'live', firmware = [], cfgFreq = null, jobs = {};   // jobs: port -> job id
+const doneByMac = {}, failByPort = {};   // last outcome, shown on the device's card after rescans
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) };
+  const r = await fetch(path, opt);
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.error || ('Error ' + r.status));
+  return d;
+}
+
+function ago(t, now) {
+  const s = Math.max(0, Math.round(now - t));
+  if (s < 60) return s + 's ago';
+  if (s < 3600) return Math.floor(s / 60) + 'm ago';
+  return Math.floor(s / 3600) + 'h ago';
+}
+const ICON = (id, cls = 'icon') => `<svg class="${cls}"><use href="/assets/icons.svg#${id}"/></svg>`;
+const STATE = { sending: ['Sending', 'clock'], delivered: ['Delivered', 'tower'], acknowledged: ['On their way', 'check'],
+                no_response: ['No response', 'alert'], not_delivered: ['Not delivered', 'x'], cancelled: ['Cancelled', 'x'] };
+const KINDS = { page: ['Page Parent', 'chat'], emergency: ['Emergency', 'alert'], clothes: ['Needs Clothes', 'shirt'], general: ['Message', 'info'] };
+const chip = (state) => { const [l, i] = STATE[state] || STATE.sending; return `<span class="chip st-${state}">${ICON(i)}${l}</span>`; };
+
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  tab = b.dataset.tab;
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  $('tab-live').classList.toggle('hidden', tab !== 'live');
+  $('tab-setup').classList.toggle('hidden', tab !== 'setup');
+  if (tab === 'setup') { loadFirmware(); scan(false); }
+});
+
+// ------------------------------------------------------------------ live
+
+async function overview() {
+  let d; try { d = await api('/station/api/overview'); } catch (e) { return; }
+  cfgFreq = d.frequency_mhz;
+  $('qr').innerHTML = d.qr_svg || '<div class="muted small">Install segno for a QR code:<br><code>pip install segno</code></div>';
+  $('url').textContent = d.teacher_url;
+  const m = d.modem;
+  $('modem').innerHTML = m.board
+    ? `<span class="dot" style="background:var(--pf-success)"></span>Hub modem <span class="mono">${esc(m.board)}</span> on <span class="mono">${esc(m.port)}</span>`
+    : `<span class="dot" style="background:var(--pf-orange)"></span>No modem: setup station only`;
+  $('netinfo').innerHTML = `<div class="kv"><span class="muted">Frequency</span><b class="mono">${(d.frequency_mhz || 0).toFixed(3)} MHz</b>
+    <span class="muted">Modem</span><b class="mono">${m.freq ? m.freq.toFixed(3) + ' MHz' : '-'}</b>
+    <span class="muted">Rooms</span><span>${esc(d.rooms.join(', '))}</span></div>`;
+
+  $('pages').innerHTML = d.pages.length ? d.pages.map(p => { const k = KINDS[p.kind] || KINDS.page; return `<tr>
+      <td class="kindcell k-${p.kind || 'page'}">${ICON(k[1])} ${k[0]}</td>
+      <td><b class="mono">${String(p.pager).padStart(2, '0')}</b>${p.child ? ' · ' + esc(p.child) : ''}</td>
+      <td>${esc(p.room || '-')}</td><td>${esc(p.text.split(' - ').pop())}</td>
+      <td class="muted">${ago(p.created, d.now)}</td><td class="muted">${esc(p.path || '')}</td>
+      <td>${chip(p.state)}</td></tr>`; }).join('')
+    : '<tr><td colspan="7" class="empty">No pages yet</td></tr>';
+
+  $('nodes').innerHTML = d.nodes.length ? d.nodes.map(n => {
+      const age = d.now - n.heard, stale = age > 180;
+      const batt = n.batt_mv > 2500 ? (n.batt_mv / 1000).toFixed(2) + ' V' : 'USB';
+      return `<tr><td><b class="mono">${esc(n.name)}</b></td><td class="${stale ? 'stale' : 'muted'}">${ago(n.heard, d.now)}${stale ? ' · missing?' : ''}</td>
+        <td>${batt}</td><td>${n.rssi} dBm / ${n.snr} dB</td><td class="muted">${esc(n.path)}</td><td>${n.relayed ?? ''}</td></tr>`;
+    }).join('')
+    : '<tr><td colspan="6" class="empty">Nothing has checked in yet. Pagers and repeaters check in about once a minute.</td></tr>';
+}
+
+// ------------------------------------------------------------------ setup
+
+async function loadFirmware() {
+  let d; try { d = await api('/station/api/firmware'); } catch (e) { return; }
+  firmware = d.firmware.filter(f => f.available);
+  $('nofw').classList.toggle('hidden', firmware.length > 0);
+  $('fw').innerHTML = d.firmware.length ? d.firmware.map(f => `<tr><td><b>${esc(f.env)}</b>${f.available ? '' : ' <span class="bad-text">incomplete</span>'}</td>
+      <td>${esc(f.role)}</td><td>${esc(f.board)}</td><td>v${f.fw_version}</td><td class="muted">${esc((f.built || '').replace('T', ' '))}</td></tr>`).join('')
+    : '<tr><td colspan="5" class="empty">Empty</td></tr>';
+  $('reg').innerHTML = d.registry.length ? d.registry.map(r => `<tr>
+      <td><b class="mono">${esc(r.role === 'modem' ? 'Hub modem' : (r.role === 'repeater' ? 'R' : 'Pager ') + (r.id ?? '?'))}</b></td>
+      <td>${esc(r.board || '')}</td><td>v${r.fw ?? '?'}</td><td>${r.freq ? r.freq.toFixed(3) : ''}</td>
+      <td class="muted small">${esc(r.mac)}</td><td class="muted">${r.updated ? new Date(r.updated * 1000).toLocaleString() : ''}</td></tr>`).join('')
+    : '<tr><td colspan="6" class="empty">No devices set up yet</td></tr>';
+}
+
+function describe(d) {
+  const i = d.info;
+  if (d.busy) return '<span class="what">Working…</span>';
+  if (d.error) return `<span class="bad-text">${esc(d.error)}</span>`;
+  if (!i) return d.download_mode_ready
+    ? '<span class="what">No PageForce firmware</span> <span class="muted small">(blank, MeshCore, Meshtastic, or in download mode)</span>'
+    : '<span class="what">No PageForce firmware</span>';
+  const name = i.role === 'modem' ? 'Hub modem' : i.role === 'repeater' ? 'Repeater R' + i.id : 'Pager ' + i.id;
+  const latest = firmware.filter(f => f.role === i.role).reduce((a, f) => Math.max(a, f.fw_version), 0);
+  const fwNote = latest > i.fw ? ` <span class="flag update">Update available: v${latest}</span>` : '';
+  const freqNote = cfgFreq && Math.abs(i.freq - cfgFreq) > 0.0005 ? ` <span class="flag bad">Wrong frequency</span>` : '';
+  const r = d.registered;
+  const regNote = r && r.role === i.role && i.role !== 'modem' && r.id !== i.id
+    ? ` <span class="flag bad">${r.id ? 'Registered as #' + r.id : 'Number given to another device'}: set it up again</span>` : '';
+  return `<span class="what">${esc(name)}</span> <span class="muted small">${esc(i.board)} · firmware v${i.fw} · <span class="mono">${(+i.freq).toFixed(3)}</span> MHz</span>${fwNote}${freqNote}${regNote}`;
+}
+
+function envsFor(role) { return firmware.filter(f => f.role === role); }
+
+function deviceCard(d) {
+  const el = document.createElement('div'); el.className = 'dev'; el.dataset.port = d.port;
+  el.innerHTML = `<div class="top"><span class="port">${esc(d.port)}</span>${describe(d)}</div>`;
+  if (d.busy) return el;
+  const done = d.info && doneByMac[d.info.mac], fail = failByPort[d.port];
+  if (done && Date.now() - done.at < 15 * 60 * 1000) showResult(el, 'ok', done.text);
+  else if (fail && Date.now() - fail.at < 15 * 60 * 1000) showResult(el, 'bad', fail.text);
+  const role = d.suggested_role || 'pager';
+  const form = document.createElement('form');
+  form.innerHTML = `
+    <div><label>Role</label><select name="role">
+      <option value="pager">Pager</option><option value="repeater">Repeater</option><option value="modem">Hub modem</option></select></div>
+    <div><label>Firmware</label><select name="env"></select></div>
+    <div class="idbox"><label class="idlabel">Number</label><input name="id" type="number" min="1"></div>
+    <button class="btn" name="flash" type="button">Flash &amp; set up</button>
+    <button class="btn ghost" name="setup" type="button" ${d.info ? '' : 'disabled'} title="Change number and frequency without reflashing">Set up only</button>`;
+  el.appendChild(form);
+  const sel = form.role, envSel = form.env, idIn = form.id;
+  sel.value = role;
+  const fill = async (keepId) => {
+    const r = sel.value, list = envsFor(r);
+    envSel.innerHTML = list.length ? list.map(f => `<option value="${esc(f.env)}">${esc(f.env)} (v${f.fw_version})</option>`).join('') : '<option value="">none built</option>';
+    // Default to the firmware matching the board this device already runs
+    const cur = d.info && list.find(f => f.board === d.info.board); if (cur) envSel.value = cur.env;
+    form.querySelector('.idbox').classList.toggle('hidden', r === 'modem');
+    form.querySelector('.idlabel').textContent = r === 'repeater' ? 'Repeater #' : 'Pager #';
+    idIn.max = r === 'repeater' ? 255 : 3839;
+    if (!keepId && r !== 'modem') {
+      const mac = d.info ? d.info.mac : '';
+      try { idIn.value = (await api(`/station/api/suggest?role=${r}&mac=${encodeURIComponent(mac || '')}`)).id; } catch (e) {}
+    }
+    form.flash.disabled = !list.length;
+  };
+  idIn.value = d.suggested_id || '';
+  fill(true);
+  sel.onchange = () => fill(false);
+  const go = async (action) => {
+    try {
+      const job = await api('/station/api/job', { port: d.port, action, role: sel.value, env: envSel.value, id: idIn.value });
+      jobs[d.port] = job.id; watch(el, job.id);
+    } catch (e) { showResult(el, 'bad', e.message); }
+  };
+  form.flash.onclick = () => go('flash');
+  form.setup.onclick = () => go('setup');
+  return el;
+}
+
+function showResult(el, kind, text) {
+  let r = el.querySelector('.result'); if (!r) { r = document.createElement('div'); r.className = 'result'; el.appendChild(r); }
+  r.innerHTML = `<div style="margin-top:10px" class="${kind === 'ok' ? 'ok-text' : 'bad-text'}">${kind === 'ok' ? ICON('check') : ''}${esc(text)}</div>`;
+}
+
+async function watch(el, id) {
+  el.querySelector('form')?.remove();
+  let box = el.querySelector('.progress');
+  if (!box) { box = document.createElement('div'); box.className = 'progress';
+    box.innerHTML = '<div class="bar"><div></div></div><div class="step small"></div><details open><summary>Log</summary><div class="log"></div></details>';
+    el.appendChild(box); }
+  for (;;) {
+    let j; try { j = await api('/station/api/job?id=' + id); } catch (e) { await new Promise(r => setTimeout(r, 1000)); continue; }
+    box.querySelector('.bar > div').style.width = j.progress + '%';
+    box.querySelector('.step').textContent = j.state === 'failed' ? '' : j.step;
+    const log = box.querySelector('.log'); log.textContent = j.log.join('\n'); log.scrollTop = log.scrollHeight;
+    if (j.state !== 'running') {
+      box.querySelector('.bar').classList.add(j.state === 'done' ? 'ok' : 'bad');
+      box.querySelector('details').open = j.state !== 'done';
+      showResult(el, j.state === 'done' ? 'ok' : 'bad', j.state === 'done' ? j.step : 'Failed: ' + j.error);
+      if (j.state === 'done' && j.result && j.result.mac) { doneByMac[j.result.mac] = { text: j.step, at: Date.now() }; delete failByPort[j.port]; }
+      if (j.state === 'failed') failByPort[j.port] = { text: 'Last attempt failed: ' + j.error, at: Date.now() };
+      for (const [p, jid] of Object.entries(jobs)) if (jid === id) delete jobs[p];
+      loadFirmware();
+      setTimeout(() => scan(true), 1500);
+      return;
+    }
+    await new Promise(r => setTimeout(r, 500));
+  }
+}
+
+let scanning = false, rescanQueued = false;
+async function scan(force) {
+  if (tab !== 'setup') return;
+  if (scanning) { if (force) rescanQueued = true; return; }   // run it as soon as this one ends
+  if (Object.keys(jobs).length) return;          // don't rebuild cards while a job is showing progress
+  scanning = true;
+  try {
+    const d = await api('/station/api/devices' + (force ? '?force=1' : ''));
+    const box = $('devices');
+    // Keep finished-job cards until the device list actually changes
+    const sig = JSON.stringify(d.devices.map(x => [x.port, x.info && x.info.mac, x.info && x.info.id, x.info && x.info.fw, x.error]));
+    if (sig !== box.dataset.sig || force) {
+      box.dataset.sig = sig;
+      box.innerHTML = '';
+      if (!d.devices.length) box.innerHTML = '<div class="empty">No ESP32 boards plugged in</div>';
+      for (const dev of d.devices) box.appendChild(deviceCard(dev));
+    }
+  } catch (e) { $('devices').innerHTML = `<div class="bad-text">${esc(e.message)}</div>`; }
+  scanning = false;
+  if (rescanQueued) { rescanQueued = false; $('devices').dataset.sig = ''; scan(true); }
+}
+$('rescan').onclick = () => { $('devices').dataset.sig = ''; scan(true); };
+
+overview(); setInterval(overview, 3000);
+setInterval(() => scan(false), 4000);
+</script>
+</body>
+</html>

@@ -1,0 +1,355 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0F172A">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="PageForce">
+<link rel="apple-touch-icon" href="/assets/icons-app/apple-touch-icon-180.png">
+<link rel="icon" href="/assets/favicon.ico" sizes="any">
+<link rel="icon" href="/assets/icons-app/pageforce-app-icon-dark.svg" type="image/svg+xml">
+<link rel="manifest" href="/assets/pageforce.webmanifest">
+<link rel="stylesheet" href="/assets/pageforce.css">
+<title>PageForce</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html { background: var(--pf-midnight); }
+  body { margin: 0; font: 16px/1.4 var(--font-ui); color: var(--pf-cloud); background:
+         radial-gradient(120% 60% at 100% 100%, rgba(249,115,22,.10), transparent 60%), var(--pf-midnight);
+         min-height: 100vh; }
+  button, input, select { font: inherit; color: inherit; }
+
+  header { display: flex; align-items: center; gap: 12px; padding: calc(12px + env(safe-area-inset-top)) 16px 12px; }
+  header .lockup { height: 38px; width: auto; display: block; margin-left: -6px; }   /* includes the master's clear space */
+  header .spacer { flex: 1; }
+  .iconbtn { background: transparent; border: 0; padding: 8px; border-radius: 10px; color: var(--pf-slate-300); }
+  .iconbtn .icon { width: 24px; height: 24px; }
+
+  main { max-width: 540px; margin: 0 auto; padding: 4px 16px calc(36px + env(safe-area-inset-bottom)); }
+  .label { font: 600 12px/1 var(--font-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--pf-slate-400); margin: 0 0 8px 2px; }
+
+  .room { display: flex; align-items: center; gap: 12px; background: var(--pf-slate-800); border: 1px solid var(--pf-slate-700);
+          border-radius: 14px; padding: 0 14px; margin-bottom: 14px; position: relative; }
+  .room .icon { width: 26px; height: 26px; color: var(--pf-slate-300); }
+  .room select { flex: 1; appearance: none; -webkit-appearance: none; background: transparent; border: 0; padding: 16px 24px 16px 0;
+                 font: 600 19px var(--font-ui); outline: none; }
+  .room select option { color: #000; }
+  .room .caret { position: absolute; right: 14px; pointer-events: none; transform: rotate(90deg); color: var(--pf-slate-400); }
+
+  .who { display: grid; grid-template-columns: 120px 1fr; gap: 10px; margin-bottom: 18px; }
+  .field { background: var(--pf-slate-800); border: 1px solid var(--pf-slate-700); border-radius: 14px; padding: 10px 14px 8px; }
+  .field:focus-within { border-color: var(--pf-sky); box-shadow: 0 0 0 3px rgba(56,189,248,.25); }
+  .field label { display: block; font: 600 11px/1 var(--font-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--pf-slate-400); }
+  .field input { width: 100%; background: transparent; border: 0; outline: none; padding: 6px 0 2px; font-size: 19px; }
+  #pager { font: 600 28px/1.1 var(--font-mono); letter-spacing: .04em; }
+  #pager::placeholder, #child::placeholder { color: var(--pf-slate-600); }
+  .field.missing { border-color: var(--pf-orange); box-shadow: 0 0 0 3px rgba(249,115,22,.3); }
+
+  .actions { display: grid; gap: 12px; }
+  .action { display: flex; align-items: center; gap: 14px; width: 100%; border: 0; border-radius: 16px; padding: 0 16px;
+            min-height: 66px; font: 700 21px/1.15 var(--font-ui); text-align: left; cursor: pointer;
+            box-shadow: 0 1px 0 rgba(255,255,255,.18) inset, 0 6px 18px rgba(0,0,0,.25); }
+  .action:active { transform: translateY(1px); filter: brightness(.95); }
+  .action .icon { width: 30px; height: 30px; }
+  .action span { flex: 1; }
+  .action .chev { width: 22px; height: 22px; opacity: .85; }
+
+  .err { min-height: 1.3em; color: #FCA5A5; font-weight: 600; margin: 10px 2px 0; }
+
+  h2 { font: 600 18px var(--font-display); margin: 30px 2px 12px; color: var(--pf-cloud); }
+  .page { display: flex; gap: 12px; align-items: flex-start; background: var(--pf-slate-800); border-radius: 14px; padding: 12px 14px;
+          margin-bottom: 10px; border-left: 5px solid var(--kind); }
+  .page .body { flex: 1; min-width: 0; }
+  .page .top { font-weight: 700; display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+  .page .num { font: 600 16px var(--font-mono); }
+  .page .msg { color: var(--pf-slate-300); font-size: 15px; margin-top: 2px; overflow-wrap: anywhere; }
+  .page .meta { color: var(--pf-slate-400); font-size: 13px; margin-top: 4px; }
+  .page .hint { color: var(--pf-slate-300); font-size: 13px; margin-top: 6px; }
+  .page .hint.warn { color: #FDBA74; font-weight: 600; }
+  .cancel { margin-top: 10px; font-size: 14px; padding: 7px 12px; border-radius: 10px; border: 1px solid var(--pf-slate-600);
+            background: transparent; color: var(--pf-slate-300); }
+  .empty { color: var(--pf-slate-400); text-align: center; padding: 18px 0; }
+
+  /* confirm sheet */
+  .scrim { position: fixed; inset: 0; background: rgba(2,6,23,.6); backdrop-filter: blur(2px); z-index: 10; }
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 11; background: var(--pf-slate-800); border-radius: 22px 22px 0 0;
+           padding: 18px 18px calc(18px + env(safe-area-inset-bottom)); max-width: 560px; margin: 0 auto;
+           box-shadow: 0 -10px 40px rgba(0,0,0,.4); border-top: 4px solid var(--kind); }
+  .sheet .grab { width: 40px; height: 5px; border-radius: 9px; background: var(--pf-slate-600); margin: -6px auto 14px; }
+  .sheet .title { display: flex; align-items: center; gap: 10px; font: 700 22px var(--font-display); }
+  .sheet .title .icon { width: 28px; height: 28px; color: var(--kind); }
+  .sheet .desc { color: var(--pf-slate-400); margin: 4px 0 14px; font-size: 15px; }
+  .sheet .to { background: var(--pf-midnight); border-radius: 12px; padding: 12px 14px; margin-bottom: 12px; }
+  .sheet .to .num { font: 600 22px var(--font-mono); }
+  .sheet .to .line { color: var(--pf-slate-300); margin-top: 4px; }
+  .choices { display: grid; gap: 8px; margin-bottom: 12px; }
+  .choice { text-align: left; padding: 13px 14px; border-radius: 12px; border: 1.5px solid var(--pf-slate-600); background: transparent; font-size: 17px; }
+  .choice.sel { border-color: var(--pf-sky); background: rgba(56,189,248,.12); font-weight: 600; }
+  .custom { width: 100%; padding: 13px 14px; border-radius: 12px; border: 1.5px solid var(--pf-slate-600); background: var(--pf-midnight); font-size: 17px; outline: none; }
+  .custom:focus { border-color: var(--pf-sky); }
+  .send { width: 100%; border: 0; border-radius: 14px; padding: 17px; font: 700 21px var(--font-ui); margin-top: 6px;
+          display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; }
+  .send:disabled { opacity: .45; }
+  .ghost { width: 100%; background: transparent; border: 0; color: var(--pf-slate-300); padding: 14px; font-size: 17px; margin-top: 4px; }
+
+  /* sign in */
+  .signin { max-width: 380px; margin: 8vh auto 0; text-align: center; padding: 0 20px; }
+  .signin img { width: 100%; max-width: 330px; height: auto; }
+  .signin h1 { font: 600 20px var(--font-display); margin: 22px 0 18px; color: var(--pf-slate-300); }
+  .signin input { width: 100%; text-align: center; font: 600 26px var(--font-mono); letter-spacing: .3em; padding: 14px; border-radius: 14px;
+                  border: 1px solid var(--pf-slate-700); background: var(--pf-slate-800); outline: none; }
+  .signin input:focus { border-color: var(--pf-sky); box-shadow: 0 0 0 3px rgba(56,189,248,.25); }
+
+  .toast { position: fixed; left: 50%; top: calc(14px + env(safe-area-inset-top)); transform: translateX(-50%);
+           background: var(--pf-cloud); color: var(--pf-midnight); padding: 12px 18px; border-radius: 14px; font-weight: 600; z-index: 20;
+           box-shadow: 0 6px 20px rgba(0,0,0,.35); opacity: 0; transition: opacity .2s; pointer-events: none; display: flex; gap: 8px; align-items: center; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+
+<!-- Sign in -->
+<section id="login" class="signin hidden">
+  <img src="/assets/logo/pageforce-primary-dark.svg" alt="PageForce">
+  <h1>Staff sign in</h1>
+  <input id="pin" type="password" inputmode="numeric" autocomplete="current-password" placeholder="PIN" aria-label="Staff PIN">
+  <button id="loginBtn" class="send on-orange" type="button" style="margin-top:14px">Sign in</button>
+  <div id="loginErr" class="err"></div>
+</section>
+
+<!-- App -->
+<div id="app" class="hidden">
+  <header>
+    <img class="lockup" src="/assets/logo/pageforce-primary-dark-no-tm.svg" alt="PageForce">
+    <div class="spacer"></div>
+    <button id="logout" class="iconbtn" type="button" aria-label="Sign out"><svg class="icon"><use href="/assets/icons.svg#signout"/></svg></button>
+  </header>
+  <main>
+    <label class="room">
+      <svg class="icon"><use href="/assets/icons.svg#people"/></svg>
+      <select id="room" aria-label="Your room"></select>
+      <svg class="icon caret"><use href="/assets/icons.svg#chevron"/></svg>
+    </label>
+
+    <div class="who">
+      <div class="field" id="pagerField"><label for="pager">Pager</label>
+        <input id="pager" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="4" placeholder="000" autocomplete="off"></div>
+      <div class="field"><label for="child">Child (optional)</label>
+        <input id="child" type="text" maxlength="24" placeholder="First name" autocomplete="off" autocapitalize="words"></div>
+    </div>
+
+    <div class="actions" id="actions"></div>
+    <div id="err" class="err"></div>
+
+    <h2 id="listTitle">Recent pages</h2>
+    <div id="pages"><div class="empty">No pages yet</div></div>
+  </main>
+</div>
+
+<!-- Confirm sheet -->
+<div id="scrim" class="scrim hidden"></div>
+<div id="sheet" class="sheet hidden" role="dialog" aria-modal="true">
+  <div class="grab"></div>
+  <div class="title"><svg class="icon"><use id="sheetIcon" href=""/></svg><span id="sheetTitle"></span></div>
+  <div class="desc" id="sheetDesc"></div>
+  <div class="to"><div class="num" id="sheetTo"></div><div class="line" id="sheetLine"></div></div>
+  <div id="sheetChoices" class="hidden">
+    <div class="choices" id="choices"></div>
+    <input id="custom" class="custom" maxlength="48" placeholder="Or type a short message">
+  </div>
+  <button id="sheetSend" class="send" type="button"></button>
+  <button id="sheetCancel" class="ghost" type="button">Cancel</button>
+</div>
+
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const ICON = (id, cls = 'icon') => `<svg class="${cls}"><use href="/assets/icons.svg#${id}"/></svg>`;
+const KIND = {
+  page:      { icon: 'chat',  cls: 'on-orange', kcls: 'k-page' },
+  emergency: { icon: 'alert', cls: 'on-alert',  kcls: 'k-emergency' },
+  clothes:   { icon: 'shirt', cls: 'on-info',   kcls: 'k-clothes' },
+  general:   { icon: 'info',  cls: 'on-slate',  kcls: 'k-general' },
+};
+const STATE = {
+  sending:       { label: 'Sending',       icon: 'clock', hint: 'Waiting for the pager to answer' },
+  delivered:     { label: 'Delivered',     icon: 'tower', hint: 'Pager is buzzing - waiting for the parent' },
+  acknowledged:  { label: 'On their way',  icon: 'check', hint: 'Parent pressed the button' },
+  no_response:   { label: 'No response',   icon: 'alert', hint: 'Pager got it but nobody answered - send someone to find the parent', warn: true },
+  not_delivered: { label: 'Not delivered', icon: 'x',     hint: "Pager isn't answering - out of range, off, or flat battery", warn: true },
+  cancelled:     { label: 'Cancelled',     icon: 'x',     hint: '' },
+};
+let cfg = null, pollTimer = null, sheetKind = null, sheetChoice = null;
+
+const store = {   // room choice is a per-phone convenience; storage can be unavailable
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+};
+
+async function api(path, body) {
+  const opt = body === undefined ? {} : { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) };
+  const r = await fetch(path, { credentials: 'same-origin', ...opt });
+  let data = {}; try { data = await r.json(); } catch (e) {}
+  if (r.status === 401 && path !== '/api/login') { showLogin(); throw new Error('Please sign in'); }
+  if (!r.ok) throw new Error(data.error || ('Error ' + r.status));
+  return data;
+}
+
+function toast(html) {
+  const t = $('toast'); t.innerHTML = html; t.classList.add('show');
+  clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('show'), 2400);
+}
+
+function showLogin() {
+  clearInterval(pollTimer); closeSheet();
+  $('app').classList.add('hidden'); $('login').classList.remove('hidden');
+  setTimeout(() => $('pin').focus(), 60);
+}
+
+async function showApp() {
+  cfg = await api('/api/config');
+  const sel = $('room'); sel.innerHTML = '';
+  for (const r of cfg.rooms) { const o = document.createElement('option'); o.textContent = r; sel.appendChild(o); }
+  const saved = store.get('pf_room'); if (saved && cfg.rooms.includes(saved)) sel.value = saved;
+
+  const box = $('actions'); box.innerHTML = '';
+  for (const kind of ['page', 'emergency', 'clothes', 'general']) {
+    const a = cfg.actions[kind]; if (!a) continue;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'action ' + KIND[kind].cls;
+    b.innerHTML = `${ICON(KIND[kind].icon)}<span>${esc(a.label)}</span>${ICON('chevron', 'icon chev')}`;
+    b.onclick = () => openSheet(kind);
+    box.appendChild(b);
+  }
+  $('login').classList.add('hidden'); $('app').classList.remove('hidden');
+  updateTitle(); refresh();
+  clearInterval(pollTimer); pollTimer = setInterval(refresh, 2000);
+}
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pagerNum = () => parseInt($('pager').value, 10);
+function updateTitle() { $('listTitle').textContent = 'Pages from ' + $('room').value; }
+
+// ------------------------------------------------------------ confirm sheet
+
+function openSheet(kind) {
+  $('err').textContent = '';
+  const n = pagerNum();
+  if (!(n >= 1 && n <= 3839)) {
+    $('pagerField').classList.add('missing'); $('pager').focus();
+    $('err').textContent = 'Enter the pager number from the child\'s name tag first';
+    return;
+  }
+  const a = cfg.actions[kind];
+  sheetKind = kind; sheetChoice = null;
+  const sh = $('sheet');
+  sh.className = 'sheet ' + KIND[kind].kcls;
+  $('sheetIcon').setAttribute('href', '/assets/icons.svg#' + KIND[kind].icon);
+  $('sheetTitle').textContent = a.label;
+  $('sheetDesc').textContent = a.description || '';
+  const child = $('child').value.trim();
+  $('sheetTo').textContent = 'Pager ' + String(n).padStart(2, '0') + (child ? ' · ' + child : '');
+  $('sheetLine').textContent = kind === 'general' ? $('room').value : $('room').value + ' - ' + a.text;
+  const general = kind === 'general';
+  $('sheetChoices').classList.toggle('hidden', !general);
+  if (general) {
+    $('choices').innerHTML = '';
+    for (const c of a.choices || []) {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'choice'; b.textContent = c;
+      b.onclick = () => { sheetChoice = c; $('custom').value = ''; markChoice(); };
+      $('choices').appendChild(b);
+    }
+    $('custom').classList.toggle('hidden', a.allow_custom === false);
+    $('custom').value = '';
+  }
+  const send = $('sheetSend');
+  send.className = 'send ' + KIND[kind].cls;
+  send.innerHTML = ICON(KIND[kind].icon) + (kind === 'emergency' ? 'Send Emergency Page' : 'Send page');
+  markChoice();
+  $('scrim').classList.remove('hidden'); sh.classList.remove('hidden');
+}
+function markChoice() {
+  document.querySelectorAll('.choice').forEach(b => b.classList.toggle('sel', b.textContent === sheetChoice));
+  if (sheetKind === 'general') $('sheetSend').disabled = !(sheetChoice || $('custom').value.trim());
+  else $('sheetSend').disabled = false;
+}
+function closeSheet() { $('scrim').classList.add('hidden'); $('sheet').classList.add('hidden'); sheetKind = null; }
+$('custom').oninput = () => { sheetChoice = null; markChoice(); };
+$('scrim').onclick = closeSheet;
+$('sheetCancel').onclick = closeSheet;
+
+$('sheetSend').onclick = async () => {
+  const kind = sheetKind; if (!kind) return;
+  $('sheetSend').disabled = true;
+  const body = { kind, pager: pagerNum(), room: $('room').value, child: $('child').value };
+  if (kind === 'general') body.message = sheetChoice || $('custom').value.trim();
+  try {
+    await api('/api/page', body);
+    closeSheet();
+    toast(ICON('check') + 'Paging pager ' + String(body.pager).padStart(2, '0'));
+    $('pager').value = ''; $('child').value = '';
+    refresh();
+  } catch (e) { $('sheetSend').disabled = false; toast(ICON('alert') + esc(e.message)); }
+};
+
+// ------------------------------------------------------------ status list
+
+function ago(t, now) {
+  const s = Math.max(0, Math.round(now - t));
+  return s < 60 ? s + 's ago' : Math.floor(s / 60) + 'm ' + (s % 60) + 's ago';
+}
+
+async function refresh() {
+  if (document.hidden || !cfg) return;
+  let data;
+  try { data = await api('/api/pages?room=' + encodeURIComponent($('room').value)); } catch (e) { return; }
+  const box = $('pages');
+  if (!data.pages.length) { box.innerHTML = '<div class="empty">No pages yet</div>'; return; }
+  box.innerHTML = '';
+  for (const p of data.pages) {
+    const st = STATE[p.state] || STATE.sending, k = KIND[p.kind] || KIND.page;
+    const label = (cfg.actions[p.kind] || {}).label || 'Page';
+    const msg = p.kind === 'general' ? p.text.split(' - ').pop() : label;
+    const row = document.createElement('div'); row.className = 'page ' + k.kcls;
+    row.innerHTML = `<div class="body">
+        <div class="top"><span class="num">Pager ${String(p.pager).padStart(2, '0')}</span>${p.child ? `<span>${esc(p.child)}</span>` : ''}</div>
+        <div class="msg">${esc(msg)}</div>
+        <div class="meta">${ago(p.created, data.now)}${p.path ? ' · ' + esc(p.path) : ''}</div>
+        ${st.hint ? `<div class="hint ${st.warn ? 'warn' : ''}">${esc(st.hint)}</div>` : ''}
+      </div><span class="chip st-${p.state}">${ICON(st.icon)}${st.label}</span>`;
+    if (['sending', 'delivered', 'no_response', 'not_delivered'].includes(p.state)) {
+      const c = document.createElement('button'); c.type = 'button'; c.className = 'cancel'; c.textContent = 'Cancel page';
+      c.onclick = async () => {
+        try { await api('/api/cancel', { pager: p.pager, msg_id: p.msg_id }); toast('Page cancelled'); refresh(); }
+        catch (e) { toast(esc(e.message)); }
+      };
+      row.querySelector('.body').appendChild(c);
+    }
+    box.appendChild(row);
+  }
+}
+
+// ------------------------------------------------------------ wiring
+
+$('loginBtn').onclick = async () => {
+  $('loginErr').textContent = '';
+  try { await api('/api/login', { pin: $('pin').value }); $('pin').value = ''; await showApp(); }
+  catch (e) { $('loginErr').textContent = e.message; }
+};
+$('pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginBtn').click(); });
+$('logout').onclick = async () => { try { await api('/api/logout', {}); } catch (e) {} showLogin(); };
+$('room').onchange = () => { store.set('pf_room', $('room').value); updateTitle(); refresh(); };
+$('pager').oninput = () => { $('pager').value = $('pager').value.replace(/\D/g, ''); $('pagerField').classList.remove('missing'); $('err').textContent = ''; };
+document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
+
+(async () => {
+  try { const s = await api('/api/session'); s.signed_in ? await showApp() : showLogin(); }
+  catch (e) { showLogin(); }
+})();
+</script>
+</body>
+</html>

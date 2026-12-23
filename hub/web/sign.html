@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PageForce - classroom sign</title>
+<link rel="stylesheet" href="/assets/pageforce.css">
+<link rel="icon" href="/assets/favicon.ico" sizes="any">
+<style>
+  @page { size: letter portrait; margin: 0; }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  body { margin: 0; font: 16px/1.45 var(--font-ui); color: var(--pf-midnight); background: #fff; }
+  .sheet { width: 8.5in; min-height: 11in; margin: 0 auto; padding: 0.55in 0.7in 0.45in; border-top: 0.16in solid var(--pf-orange); background: #fff;
+           display: flex; flex-direction: column; }
+  .lockup { height: 0.8in; width: auto; display: block; align-self: flex-start; margin-left: -0.1in; }   /* keep the lockup's proportions */
+  h1 { font: 700 54px/1.02 var(--font-display); margin: 0.3in 0 0.08in; letter-spacing: -0.01em; }
+  .sub { font-size: 22px; color: var(--pf-slate-600); margin: 0 0 0.3in; }
+  .row { display: grid; grid-template-columns: 3.55in 1fr; gap: 0.4in; align-items: start; }
+  .qrbox { border: 3px solid var(--pf-midnight); border-radius: 0.22in; padding: 0.14in; }
+  #qr svg { width: 100%; height: auto; display: block; }
+  .url { font: 500 15px var(--font-mono); text-align: center; margin-top: 0.1in; color: var(--pf-slate-600); word-break: break-all; }
+  ol { list-style: none; margin: 0; padding: 0; counter-reset: s; }
+  ol li { counter-increment: s; display: grid; grid-template-columns: 0.48in 1fr; gap: 0.12in; align-items: start; margin-bottom: 0.2in; font-size: 19px; line-height: 1.35; }
+  ol li::before { content: counter(s); font: 700 20px/0.44in var(--font-display); width: 0.44in; height: 0.44in; border-radius: 50%;
+                  text-align: center; background: var(--pf-orange); color: var(--pf-midnight); }
+  .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 0.12in; margin-top: 0.42in; }
+  .kind { display: flex; align-items: center; gap: 0.14in; border-radius: 0.12in; padding: 0.13in 0.18in; font: 700 19px var(--font-ui);
+          background: var(--pf-cloud); border-left: 0.09in solid var(--kind); }
+  .kind .icon { width: 0.38in; height: 0.38in; color: var(--kind); }
+  .kind small { display: block; font: 500 14px var(--font-ui); color: var(--pf-slate-600); }
+  .foot { margin-top: auto; display: flex; justify-content: space-between; color: var(--pf-slate-500); font-size: 12px;
+          border-top: 1px solid var(--pf-slate-200); padding-top: 0.1in; }
+  .kinds { margin-bottom: 0.3in; }
+  .noprint { position: fixed; top: 16px; right: 16px; }
+  .noprint button { font: 700 15px var(--font-ui); padding: 10px 16px; border-radius: 10px; border: 0; background: var(--pf-orange); color: var(--pf-midnight); cursor: pointer; }
+  @media print { .noprint { display: none; } }
+  @media screen { body { background: var(--pf-slate-300); padding: 24px 0; } .sheet { box-shadow: 0 10px 40px rgba(15,23,42,.25); } }
+</style>
+</head>
+<body>
+<div class="noprint"><button onclick="window.print()">Print</button></div>
+<div class="sheet">
+  <img class="lockup" src="/assets/logo/pageforce-on-light.svg" alt="PageForce">
+  <h1>Need a parent?</h1>
+  <p class="sub">Page them from your phone. You never have to leave your class.</p>
+  <div class="row">
+    <div><div class="qrbox" id="qr"></div><div class="url" id="url"></div></div>
+    <ol>
+      <li><span>Scan the code with your phone's camera, on the church Wi-Fi.</span></li>
+      <li><span>Sign in with the staff PIN.</span></li>
+      <li><span>Enter the <b>pager number</b> from the child's name tag.</span></li>
+      <li><span>Tap the kind of page and confirm.</span></li>
+      <li><span>Wait for <b>On their way</b>. If it says <b>No response</b>, send someone to find the parent.</span></li>
+    </ol>
+  </div>
+  <div class="kinds">
+    <div class="kind k-page"><svg class="icon"><use href="/assets/icons.svg#chat"/></svg><div>Page Parent<small>Come back to the classroom</small></div></div>
+    <div class="kind k-emergency"><svg class="icon"><use href="/assets/icons.svg#alert"/></svg><div>Emergency Page<small>Needs a parent right now</small></div></div>
+    <div class="kind k-clothes"><svg class="icon"><use href="/assets/icons.svg#shirt"/></svg><div>Needs Clothes<small>Change of clothing needed</small></div></div>
+    <div class="kind k-general"><svg class="icon"><use href="/assets/icons.svg#info"/></svg><div>General Message<small>Anything else, non-urgent</small></div></div>
+  </div>
+  <div class="foot"><span>PageForce</span><span>Questions? Ask the children's ministry lead.</span></div>
+</div>
+<script>
+fetch('/station/api/overview').then(r => r.json()).then(d => {
+  document.getElementById('qr').innerHTML = d.qr_svg || '';
+  document.getElementById('url').textContent = d.teacher_url;
+});
+</script>
+</body>
+</html>

@@ -1,0 +1,12 @@
+.pio/
+.vscode/
+__pycache__/
+*.pyc
+
+# Site-specific: holds the staff PIN
+hub/config.json
+# Generated on the hub PC
+hub/devices.json
+hub/devices.tmp
+hub/firmware/
+scripts/pf_bitmaps_preview.png

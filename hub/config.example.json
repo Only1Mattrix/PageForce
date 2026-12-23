@@ -1,0 +1,37 @@
+{
+  "frequency_mhz": 917.5,
+  "staff_pin": "change-me",
+  "web_port": 8080,
+  "rooms": [
+    "Nursery",
+    "Toddlers",
+    "Pre-K",
+    "K-1st",
+    "2nd-3rd",
+    "4th-5th"
+  ],
+  "actions": {
+    "page": {
+      "label": "Page Parent",
+      "text": "Please come to the classroom"
+    },
+    "emergency": {
+      "label": "Emergency Page",
+      "text": "Please come right away"
+    },
+    "clothes": {
+      "label": "Needs Clothes",
+      "text": "Change of clothes needed"
+    },
+    "general": {
+      "label": "General Message",
+      "choices": [
+        "Your child is asking for you",
+        "Your child is upset",
+        "Please bring your child's bag",
+        "Please bring a snack or bottle"
+      ],
+      "allow_custom": true
+    }
+  }
+}
