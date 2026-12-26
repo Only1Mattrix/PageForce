@@ -49,6 +49,8 @@ T_ASSIGN = 0x05
 T_CLEAR = 0x06
 T_CANCEL = 0x07
 
+SF_ASSIGNED = 0x01        # STATUS flags (pagers): showing a family, not the QR
+
 TYPE_NAMES = {
     T_PAGE: "PAGE", T_ACK_RX: "ACK_RX", T_ACK_USER: "ACK_USER",
     T_STATUS: "STATUS", T_ASSIGN: "ASSIGN", T_CLEAR: "CLEAR", T_CANCEL: "CANCEL",
@@ -144,4 +146,6 @@ def parse_status(p: bytes) -> dict:
     s = {"batt_mv": batt_mv, "uptime_s": uptime_s, "last_rssi": last_rssi, "fw": fw}
     if len(p) >= 13:                       # repeaters add a relay counter
         (s["relayed"],) = struct.unpack_from("<I", p, 9)
+    elif len(p) >= 10:                     # pagers (fw 4+) add a flags byte
+        s["assigned"] = bool(p[9] & SF_ASSIGNED)
     return s

@@ -58,6 +58,15 @@
 
   .err { min-height: 1.3em; color: #FCA5A5; font-weight: 600; margin: 10px 2px 0; }
 
+  /* children checked in with pagers (from the pager desk): tap to fill in */
+  .roster { display: flex; gap: 8px; overflow-x: auto; margin: 0 -16px 14px; padding: 0 16px 4px; scrollbar-width: none; }
+  .roster::-webkit-scrollbar { display: none; }
+  .kid { flex: none; display: flex; align-items: center; gap: 8px; border: 1px solid var(--pf-slate-700); background: var(--pf-slate-800);
+         color: var(--pf-cloud); border-radius: 999px; padding: 9px 14px; font: 600 16px var(--font-ui); cursor: pointer; }
+  .kid .n { font: 600 13px var(--font-mono); color: var(--pf-slate-300); }
+  .kid.on { background: var(--pf-sky); border-color: var(--pf-sky); color: var(--pf-midnight); }
+  .kid.on .n { color: var(--pf-midnight); }
+
   h2 { font: 600 18px var(--font-display); margin: 30px 2px 12px; color: var(--pf-cloud); }
   .page { display: flex; gap: 12px; align-items: flex-start; background: var(--pf-slate-800); border-radius: 14px; padding: 12px 14px;
           margin-bottom: 10px; border-left: 5px solid var(--kind); }
@@ -132,6 +141,11 @@
       <select id="room" aria-label="Your room"></select>
       <svg class="icon caret"><use href="/assets/icons.svg#chevron"/></svg>
     </label>
+
+    <div id="rosterWrap" class="hidden">
+      <p class="label">Tap a child</p>
+      <div class="roster" id="roster"></div>
+    </div>
 
     <div class="who">
       <div class="field" id="pagerField"><label for="pager">Pager</label>
@@ -290,7 +304,7 @@ $('sheetSend').onclick = async () => {
     await api('/api/page', body);
     closeSheet();
     toast(ICON('check') + 'Paging pager ' + String(body.pager).padStart(2, '0'));
-    $('pager').value = ''; $('child').value = '';
+    $('pager').value = ''; $('child').value = ''; markKid();
     refresh();
   } catch (e) { $('sheetSend').disabled = false; toast(ICON('alert') + esc(e.message)); }
 };
@@ -302,8 +316,28 @@ function ago(t, now) {
   return s < 60 ? s + 's ago' : Math.floor(s / 60) + 'm ' + (s % 60) + 's ago';
 }
 
+// Children checked in to this room with a pager: tap one to fill in the pager and name.
+let rosterKey = '';
+async function refreshRoster() {
+  let r; try { r = await api('/api/roster?room=' + encodeURIComponent($('room').value)); } catch (e) { return; }
+  const key = JSON.stringify(r.roster); if (key === rosterKey) return; rosterKey = key;
+  $('rosterWrap').classList.toggle('hidden', !r.roster.length);
+  $('roster').innerHTML = r.roster.map(k =>
+    `<button type="button" class="kid" data-p="${k.pager}" data-c="${esc(k.child)}">${esc(k.child)}<span class="n">${String(k.pager).padStart(2, '0')}</span></button>`).join('');
+  markKid();
+  $('roster').querySelectorAll('.kid').forEach(b => b.onclick = () => {
+    $('pager').value = b.dataset.p; $('child').value = b.dataset.c;
+    $('pagerField').classList.remove('missing'); $('err').textContent = ''; markKid();
+  });
+}
+function markKid() {
+  $('roster').querySelectorAll('.kid').forEach(b =>
+    b.classList.toggle('on', b.dataset.p === $('pager').value && b.dataset.c === $('child').value));
+}
+
 async function refresh() {
   if (document.hidden || !cfg) return;
+  refreshRoster();
   let data;
   try { data = await api('/api/pages?room=' + encodeURIComponent($('room').value)); } catch (e) { return; }
   const box = $('pages');
@@ -341,8 +375,9 @@ $('loginBtn').onclick = async () => {
 };
 $('pin').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('loginBtn').click(); });
 $('logout').onclick = async () => { try { await api('/api/logout', {}); } catch (e) {} showLogin(); };
-$('room').onchange = () => { store.set('pf_room', $('room').value); updateTitle(); refresh(); };
-$('pager').oninput = () => { $('pager').value = $('pager').value.replace(/\D/g, ''); $('pagerField').classList.remove('missing'); $('err').textContent = ''; };
+$('room').onchange = () => { store.set('pf_room', $('room').value); updateTitle(); rosterKey = ''; refresh(); };
+$('child').addEventListener('input', markKid);
+$('pager').oninput = () => { $('pager').value = $('pager').value.replace(/\D/g, ''); $('pagerField').classList.remove('missing'); $('err').textContent = ''; markKid(); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeSheet(); });
 

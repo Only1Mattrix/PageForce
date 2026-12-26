@@ -24,6 +24,7 @@ the parent presses a button to acknowledge. PageForce is the product; the
 | `hub/hub.py` | The hub: console, delivery tracking, starts the web app and station |
 | `hub/web.py`, `hub/web/` | Teacher phone app, hub station page, classroom sign |
 | `hub/station.py` | Setup station: firmware store, USB flasher, device registry |
+| `hub/desk.py`, `hub/web/desk.html` | Pager desk: which pager is with which family; webcam/scanner/typed pager scans |
 | `hub/web/assets/` | Brand assets: vector logos, app icons, fonts, icons, design tokens (`pageforce.css`) |
 | `hub/config.example.json` | Frequency, staff PIN, rooms, page actions; copy to `config.json` |
 | `scripts/export_firmware.py` | Copies each PlatformIO build into the hub's firmware store |
@@ -48,6 +49,10 @@ Copy `hub\config.example.json` to `hub\config.json` and edit it:
 - `staff_pin`: the PIN teachers type on their phones. **Change it**; parents
   are on the same Wi-Fi.
 - `rooms`: the classrooms teachers pick from.
+- `desk_rooms`: the rooms whose families get pagers at the pager desk
+  (empty means all rooms).
+- `scanner_port` (optional): a barcode scanner's COM port, e.g. `"COM7"`. See
+  [Pager desk](#pager-desk).
 - `actions`: the wording the pager shows for each page type, and the General
   Message choices.
 - `frequency_mhz`: leave at 917.5 unless you have interference (see below).
@@ -94,11 +99,15 @@ frequency, and records the board in `hub\devices.json` by its MAC address.
 The station page and flashing only work from the hub PC itself; requests from
 other machines on the network are refused.
 
-### 7. Teachers
+### 7. Pager desk
+See [Pager desk](#pager-desk) below.
+
+### 8. Teachers
 Print a sign for each classroom: **Print classroom sign** on the hub station.
 Teachers scan it, sign in with the staff PIN and add the page to their home
-screen. Then: pick the room once, enter the pager number from the child's name
-tag, tap the page type, confirm. The list below shows each page go *Sending*
+screen. Then: pick the room once, tap the child (children given a pager at the
+desk are listed for that room) or type the pager number, tap the page type,
+confirm. The list below shows each page go *Sending*
 -> *Delivered* -> *On their way*, or *No response* / *Not delivered* when
 someone needs to go and find the parent.
 
@@ -158,9 +167,37 @@ v1.0** (December 2026):
   `python scripts/make_pager_bitmaps.py` (needs `pip install cairosvg pillow`)
   from `icons.svg` and `logo/pageforce-symbol-black.svg`.
 
+## Pager desk
+Open **Pager desk** from the hub station. It opens in a narrow window meant to
+sit beside Planning Center Check-Ins on the check-in laptop.
+
+A pager that isn't assigned shows a QR code (`PF:0012`) and its number. That
+means it's free to hand out. To give one to a family:
+
+1. Check the family in on Check-Ins as usual.
+2. On the desk, type the family's last name and each child with their room.
+3. Identify a free pager in one of three ways. If the family is already
+   entered, the pager is assigned straight away.
+   - **Camera**: hold the pager's screen up to the laptop webcam.
+   - **Barcode scanner**: a 2D imager scanner set to USB/Bluetooth **serial
+     (COM port)** mode, with `scanner_port` set in `config.json`. The scan goes
+     straight to the hub, so it can't type into the Check-Ins window.
+   - **Type the number** shown beside the QR code.
+4. The pager swaps its QR code for the family's name. The desk shows
+   *Showing on the pager* when the pager confirms it.
+
+When a pager comes back, scan it (or click **Check in**). It returns to its
+QR code. **Return all pagers** clears every pager at the end of the service.
+
+Assignments are saved in `hub\assignments.json`, so restarting the hub keeps
+them. This file holds families' and children's names, so it's in
+`.gitignore`. Every pager reports whether it's showing a family in its
+once-a-minute STATUS. If a pager missed an ASSIGN or CLEAR (it was off or out
+of range), the hub resends it.
+
 ## Hub console
 `page`, `urgent`, `clothes`, `message` (`<id> <text>`), `assign 1 Smith
-family`, `clear 1`, `cancel 1`, `pagers` (last check-in from each pager and
+family`, `clear 1`, `assigned` (which pager is with which family), `cancel 1`, `pagers` (last check-in from each pager and
 repeater), `freq`, `raw` (print every frame).
 
 ## Repeaters
@@ -221,9 +258,9 @@ little-endian.
 | 0x01 | PAGE | hub -> pager | msg_id(2), kind(1: see [Page types](#page-types)), text (ASCII, up to 80) |
 | 0x02 | ACK_RX | pager -> hub | msg_id(2), rssi(i16), snr(i8): sent automatically on receipt |
 | 0x03 | ACK_USER | pager -> hub | msg_id(2): parent pressed the button |
-| 0x04 | STATUS | node -> hub | batt_mv(2), uptime_s(4), last_rssi(i16), fw(1); repeaters add relayed(4). About once a minute |
-| 0x05 | ASSIGN | hub -> pager | text, e.g. "Smith family" |
-| 0x06 | CLEAR | hub -> pager | none; back to idle |
+| 0x04 | STATUS | node -> hub | batt_mv(2), uptime_s(4), last_rssi(i16), fw(1); pagers add flags(1) (0x01 = showing a family), repeaters add relayed(4). About once a minute, and 0.5-0.9 s after an ASSIGN or CLEAR |
+| 0x05 | ASSIGN | hub -> pager | text, e.g. "Smith - Emma, Noah" (kept in the pager's flash) |
+| 0x06 | CLEAR | hub -> pager | none; back to the QR code |
 | 0x07 | CANCEL | hub -> pager | msg_id(2) |
 
 ### Delivery rules
@@ -249,7 +286,7 @@ the hub drop duplicate copies the same way. Pagers never relay.
 Pagers and repeaters accept `id <n>`, `freq <MHz>` and `info`; the modem
 accepts `PING`, `INFO`, `FREQ <MHz>` and `TX <hex>`. Every role answers
 `info` with a machine-readable line the station uses:
-`INFO role=pager board=VM-E290 fw=3 id=7 freq=917.500 batt=4012 mac=aa:bb:...`
+`INFO role=pager board=VM-E290 fw=4 id=7 freq=917.500 batt=4012 mac=aa:bb:...`
 
 ### Firmware versions
 `PF_FW_VERSION` in `platformio.ini` is the firmware version for every role.
@@ -258,10 +295,12 @@ Bump it when firmware changes so the station shows **Update available**.
 ### Not in v1 yet
 - **Security**: frames are plaintext. v2 adds an AES-CMAC tag and replay
   counter before this leaves the bench.
-- Acknowledgement for ASSIGN / CLEAR / CANCEL (the hub sends them twice).
+- Acknowledgement for CANCEL (the hub sends it twice). ASSIGN and CLEAR are
+  confirmed through the pager's STATUS flags.
 - Teacher sign-in is a shared PIN over plain HTTP on the church network.
 - Update rollout from GitHub Releases, vibration motor (`PF_VIBE` in
-  `platformio.ini`), power tuning, Planning Center roster.
+  `platformio.ini`), power tuning, Planning Center roster (the pager desk's family list is typed in
+  for now).
 
 ## Credits
 Board definitions, pin maps and the V4 front-end (PA/LNA) control sequence

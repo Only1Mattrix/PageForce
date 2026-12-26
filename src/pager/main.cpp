@@ -9,12 +9,17 @@
 //   freq <MHz> set the FORCE frequency (must match the hub), saved in flash
 //   info       show ID, frequency, battery, last RSSI
 //   test       draw a sample page without the radio
+//
+// An unassigned pager shows a QR code (PF:<number>) so the pager desk can
+// scan its screen. Assigned pagers show the family instead. The assignment
+// is kept in flash so a reboot mid-service doesn't lose it.
 
 #include <Arduino.h>
 #include <SPI.h>
 #include <RadioLib.h>
 #include <Preferences.h>
 #include <heltec-eink-modules.h>
+#include <qrcode.h>              // ESP-IDF QR encoder (built into the core)
 #include "Fonts/FreeSansBold9pt7b.h"
 #include "Fonts/FreeSansBold12pt7b.h"
 #include "Fonts/FreeSansBold18pt7b.h"
@@ -58,6 +63,7 @@ static uint32_t lastReminder = 0;
 static force::DupCache<> dups;       // copies arriving direct and via repeaters
 
 static uint32_t nextStatusAt = 0;
+static uint32_t statusDueAt = 0;     // a prompt STATUS after ASSIGN/CLEAR (0 = none)
 static const uint32_t STATUS_PERIOD_MS = 60000;
 static const uint32_t REMINDER_MS      = 30000;
 
@@ -125,13 +131,18 @@ static void sendAckUser(uint16_t msgId) {
 }
 
 static void sendStatus() {
-  uint8_t p[9];
+  uint8_t p[10];
   force::put16(p, batteryMv());
   force::put32(p + 2, millis() / 1000);
   force::put16(p + 6, (uint16_t)lastRssi);
   p[8] = FW_VERSION;
+  p[9] = assignedTo[0] ? force::SF_ASSIGNED : 0;   // lets the hub confirm / repair assignments
   sendFrame(force::T_STATUS, p, sizeof(p));
 }
+
+// Reply to ASSIGN/CLEAR with a STATUS shortly after, so the pager desk can show
+// "on the pager". Delayed past the hub's second copy so the two don't collide.
+static void scheduleStatus() { statusDueAt = millis() + 500 + (esp_random() % 400); }
 
 // ---------------------------------------------------------------- display
 
@@ -243,15 +254,33 @@ static void drawKindIcon(uint8_t kind, int16_t x, int16_t y, uint16_t ink) {
   }
 }
 
-// Idle / startup screen: the PageForce mark (icon alone, per the brand
-// guide), the pager number, and Ready or who it's assigned to.
-static void showIdle() {
-  display.fastmodeOff();
-  display.clearMemory();
-  const int16_t markX = 8, markY = (display.height() - pfbmp::MARK_H) / 2;
-  display.drawBitmap(markX, markY, pfbmp::MARK, pfbmp::MARK_W, pfbmp::MARK_H, BLACK);
+// QR drawing: esp_qrcode_generate calls back with no user pointer, so the
+// position goes through statics.
+static int16_t qrX = 0, qrY = 0, qrScale = 5;
+static void drawQrCallback(esp_qrcode_handle_t q) {
+  int n = esp_qrcode_get_size(q);
+  for (int y = 0; y < n; y++)
+    for (int x = 0; x < n; x++)
+      if (esp_qrcode_get_module(q, x, y))
+        display.fillRect(qrX + x * qrScale, qrY + y * qrScale, qrScale, qrScale, BLACK);
+}
 
-  const int16_t tx = markX + pfbmp::MARK_W + 14, tw = display.width() - tx - 6;
+// "PF:0012" - upper case + digits + ':' encodes in QR alphanumeric mode,
+// which fits version 1 (21x21) even at high error correction.
+static void pagerToken(char* out, size_t n) { snprintf(out, n, "PF:%04u", myId); }
+
+static bool drawPagerQr(int16_t x, int16_t y, int16_t scale) {
+  char token[12];
+  pagerToken(token, sizeof(token));
+  qrX = x; qrY = y; qrScale = scale;
+  esp_qrcode_config_t cfg = ESP_QRCODE_CONFIG_DEFAULT();
+  cfg.display_func = drawQrCallback;
+  cfg.max_qrcode_version = 2;
+  cfg.qrcode_ecc_level = ESP_QRCODE_ECC_HIGH;
+  return esp_qrcode_generate(&cfg, token) == ESP_OK;
+}
+
+static void drawPagerNumber(int16_t tx) {
   int16_t bx, by; uint16_t bw, bh;
   display.setTextColor(BLACK);
   display.setFont(&FreeSansBold9pt7b);
@@ -263,12 +292,34 @@ static void showIdle() {
   display.getTextBounds(num, 0, 0, &bx, &by, &bw, &bh);
   display.setCursor(tx - bx, 32 - by);
   display.print(num);
+}
+
+// Idle screen.
+//  Unassigned: QR code + number + "Ready to assign" - a pager showing a QR is
+//              free to hand out, and the desk scans the screen itself.
+//  Assigned:   the PageForce mark (icon alone, per the brand guide), the
+//              number and the family it belongs to.
+static void showIdle() {
+  display.fastmodeOff();
+  display.clearMemory();
   if (assignedTo[0]) {
-    drawWrapped(assignedTo, tx, 82, tw, 40);
+    const int16_t markX = 8, markY = (display.height() - pfbmp::MARK_H) / 2;
+    display.drawBitmap(markX, markY, pfbmp::MARK, pfbmp::MARK_W, pfbmp::MARK_H, BLACK);
+    const int16_t tx = markX + pfbmp::MARK_W + 14, tw = display.width() - tx - 6;
+    drawPagerNumber(tx);
+    drawWrapped(assignedTo, tx, 68, tw, 58);   // room for two lines: "Smith - Emma, Noah"
   } else {
+    // 21 modules x 5 px = 105 px; the white border around it is the quiet zone.
+    const int16_t scale = 5, side = 21 * scale;
+    const int16_t qx = 12, qy = (display.height() - side) / 2;
+    if (!drawPagerQr(qx, qy, scale)) Serial.println("# QR encode failed");
+    const int16_t tx = qx + side + 16;
+    drawPagerNumber(tx);
     display.setFont(&FreeSansBold12pt7b);
-    display.setCursor(tx, 112);
-    display.print("Ready");
+    display.setCursor(tx, 98);
+    display.print("Ready to");
+    display.setCursor(tx, 120);
+    display.print("assign");
   }
   display.update();
   screen = SCR_IDLE;
@@ -352,17 +403,26 @@ static void handleFrame(const uint8_t* buf, size_t len, int16_t rssi, int8_t snr
       break;
     }
     case force::T_ASSIGN: {
+      if (broadcast || plen == 0) return;
+      char text[force::MAX_TEXT + 1];
       size_t tl = min(plen, (size_t)force::MAX_TEXT);
-      memcpy(assignedTo, p, tl);
-      assignedTo[tl] = '\0';
+      memcpy(text, p, tl);
+      text[tl] = '\0';
+      scheduleStatus();
+      if (strcmp(text, assignedTo) == 0) return;    // the hub's second copy: no redraw
+      strcpy(assignedTo, text);
+      prefs.putString("asg", assignedTo);
       Serial.printf("# ASSIGN \"%s\"\n", assignedTo);
       if (!pageActive) showIdle();
       break;
     }
     case force::T_CLEAR:
+      if (!broadcast) scheduleStatus();
+      if (!assignedTo[0] && !pageActive) return;    // already clear
       Serial.println("# CLEAR");
       pageActive = false;
       assignedTo[0] = '\0';
+      prefs.remove("asg");
       showIdle();
       break;
     case force::T_CANCEL:
@@ -411,8 +471,8 @@ static void handleConsole(char* l) {
     startRx();
     Serial.printf("# frequency set to %.3f MHz\n", freqMhz);
   } else if (strcmp(l, "info") == 0) {
-    Serial.printf("# PageForce pager fw=%u id=%u freq=%.3f batt=%umV last_rssi=%d\n",
-                  FW_VERSION, myId, freqMhz, batteryMv(), lastRssi);
+    Serial.printf("# PageForce pager fw=%u id=%u freq=%.3f batt=%umV last_rssi=%d assigned=\"%s\"\n",
+                  FW_VERSION, myId, freqMhz, batteryMv(), lastRssi, assignedTo);
     // Machine-readable line for the hub's setup station
     Serial.printf("INFO role=pager board=%s fw=%u id=%u freq=%.3f batt=%u mac=%s\n",
                   PF_BOARD_NAME, FW_VERSION, myId, freqMhz, batteryMv(), pfdev::mac());
@@ -446,6 +506,7 @@ void setup() {
   prefs.begin("pageforce", false);
   myId = prefs.getUShort("id", 1);
   freqMhz = prefs.getFloat("freq", force::RF_DEFAULT_FREQ_MHZ);
+  if (prefs.isKey("asg")) prefs.getString("asg", assignedTo, sizeof(assignedTo));
   if (!force::validFreq(freqMhz)) freqMhz = force::RF_DEFAULT_FREQ_MHZ;
   Serial.printf("# PageForce pager fw=%u id=%u freq=%.3f\n", FW_VERSION, myId, freqMhz);
 
@@ -511,6 +572,10 @@ void loop() {
   if ((int32_t)(millis() - nextStatusAt) >= 0) {
     sendStatus();
     nextStatusAt = millis() + STATUS_PERIOD_MS + (esp_random() % 10000);
+  }
+  if (statusDueAt && (int32_t)(millis() - statusDueAt) >= 0) {
+    statusDueAt = 0;
+    sendStatus();
   }
 
   // Serial console

@@ -40,7 +40,8 @@ enum MsgType : uint8_t {
   T_PAGE      = 0x01,  // hub -> pager   : msg_id(2) kind(1) text(n)
   T_ACK_RX    = 0x02,  // pager -> hub   : msg_id(2) rssi(i16) snr(i8)
   T_ACK_USER  = 0x03,  // pager -> hub   : msg_id(2)
-  T_STATUS    = 0x04,  // node -> hub    : batt_mv(2) uptime_s(4) last_rssi(i16) fw(1) [relayed(4)]
+  T_STATUS    = 0x04,  // node -> hub    : batt_mv(2) uptime_s(4) last_rssi(i16) fw(1)
+                       //                  then pagers: flags(1)   repeaters: relayed(4)
   T_ASSIGN    = 0x05,  // hub -> pager   : text(n)  e.g. "Smith family"
   T_CLEAR     = 0x06,  // hub -> pager   : (none)   back to idle screen
   T_CANCEL    = 0x07,  // hub -> pager   : msg_id(2)
@@ -48,6 +49,9 @@ enum MsgType : uint8_t {
 
 // Message kinds, matching the teacher app's four actions. EMERGENCY is the
 // only urgent kind (stronger alert pattern on the pager).
+// STATUS flags byte (pagers)
+static const uint8_t SF_ASSIGNED = 0x01;   // showing a family, not the QR
+
 enum Kind : uint8_t {
   K_PAGE      = 0,   // Page Parent: routine request to return to the classroom
   K_EMERGENCY = 1,   // Emergency Page: urgent, needs immediate attention

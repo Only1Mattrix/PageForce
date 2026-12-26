@@ -9,4 +9,7 @@ hub/config.json
 hub/devices.json
 hub/devices.tmp
 hub/firmware/
+# Families' and children's names: never commit
+hub/assignments.json
+hub/assignments.tmp
 scripts/pf_bitmaps_preview.png

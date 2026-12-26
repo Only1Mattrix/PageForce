@@ -43,3 +43,17 @@ The PageForce logos, symbol, app icons and E290 startup screen
 `pageforce-symbol-black.svg`) come from the PageForce Production Asset Kit
 v1.0 and belong to PageForce. The outline icons in `hub/web/assets/icons.svg`
 were drawn for this project.
+
+## jsQR
+
+`hub/web/assets/vendor/jsQR.js` is jsQR 1.4.0 (https://github.com/cozmo/jsQR),
+used by the pager desk to read pager QR codes from the webcam. It is licensed
+under the Apache License 2.0; the full text is in
+`hub/web/assets/vendor/jsQR-LICENSE.txt`.
+
+## ESP-IDF QR code component
+
+The pager draws its QR code with the `qrcode` component that ships inside the
+ESP32 Arduino core (ESP-IDF, Apache License 2.0). Nothing from it is copied
+into this repository.
+

@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PageForce Pager Desk</title>
+<link rel="stylesheet" href="/assets/pageforce.css">
+<link rel="icon" href="/assets/favicon.ico" sizes="any">
+<link rel="icon" href="/assets/icons-app/pageforce-app-icon-dark.svg" type="image/svg+xml">
+<style>
+  /* Built to sit in a narrow window beside Planning Center Check-Ins. */
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 15px/1.45 var(--font-ui); background: var(--pf-cloud); color: var(--pf-midnight); }
+  header { background: var(--pf-midnight); color: #fff; padding: 0 16px; display: flex; align-items: center; gap: 12px; height: 56px;
+           border-top: 5px solid var(--pf-orange); position: sticky; top: 0; z-index: 5; }
+  header .lockup { height: 32px; width: auto; display: block; margin-left: -6px; }
+  header .tag { font: 600 12px var(--font-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--pf-slate-400); }
+  header .scanner { margin-left: auto; font-size: 12px; color: var(--pf-slate-300); display: flex; align-items: center; gap: 6px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  main { padding: 14px; max-width: 720px; margin: 0 auto; }
+  .card { background: #fff; border-radius: 16px; padding: 16px; border: 1px solid var(--pf-slate-200); }
+  .card + .card { margin-top: 14px; }
+  h2 { margin: 0 0 12px; font: 600 17px var(--font-display); display: flex; align-items: center; gap: 8px; }
+  h2 .count { font: 600 13px var(--font-mono); background: var(--pf-cloud); padding: 2px 8px; border-radius: 99px; }
+  label { display: block; font: 600 11px var(--font-ui); color: var(--pf-slate-500); text-transform: uppercase; letter-spacing: .08em; margin: 0 0 5px; }
+  input, select { font: 16px var(--font-ui); padding: 10px 12px; border: 1px solid var(--pf-slate-300); border-radius: 10px; background: #fff; color: var(--pf-midnight); width: 100%; }
+  input:focus, select:focus { outline: 2px solid var(--pf-sky); outline-offset: 1px; border-color: var(--pf-sky); }
+  .row { display: grid; grid-template-columns: 1fr 150px 36px; gap: 8px; margin-bottom: 8px; align-items: center; }
+  .x { border: 0; background: transparent; color: var(--pf-slate-500); cursor: pointer; padding: 6px; border-radius: 8px; }
+  .x:hover { background: var(--pf-cloud); color: var(--pf-midnight); }
+  .field { margin-bottom: 14px; }
+  .btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; border: 0; border-radius: 10px; padding: 11px 16px;
+         font: 700 15px var(--font-ui); cursor: pointer; background: var(--pf-orange); color: var(--pf-midnight); }
+  .btn.ghost { background: transparent; color: inherit; box-shadow: inset 0 0 0 1.5px var(--pf-slate-300); }
+  .btn.small { padding: 7px 11px; font-size: 13px; }
+  .btn:disabled { opacity: .45; cursor: default; }
+  .btn.wide { width: 100%; padding: 14px; font-size: 17px; }
+  .pagerline { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+  #pager { font: 600 26px var(--font-mono); letter-spacing: .06em; text-align: center; padding: 8px; }
+  .hint { font-size: 13px; color: var(--pf-slate-500); margin-top: 6px; }
+  .cam { margin-top: 10px; position: relative; border-radius: 12px; overflow: hidden; background: var(--pf-midnight); aspect-ratio: 4/3; max-height: 260px; }
+  .cam video { width: 100%; height: 100%; object-fit: cover; display: block; transform: scaleX(-1); }   /* mirror: easier to aim */
+  .cam .frame { position: absolute; inset: 18% 24%; border: 3px solid var(--pf-orange); border-radius: 12px; pointer-events: none; }
+  .cam .camnote { position: absolute; left: 0; right: 0; bottom: 0; padding: 6px 10px; font-size: 12px; color: #fff; background: rgba(15,23,42,.7); }
+  .banner { border-radius: 12px; padding: 11px 13px; font-size: 14px; margin-bottom: 12px; display: flex; gap: 10px; align-items: center; }
+  .banner .grow { flex: 1; }
+  .banner.warn { background: #FFF7ED; border: 1px solid #FED7AA; color: #7C2D12; }
+  .banner.bad { background: #FEF2F2; border: 1px solid #FECACA; color: #991B1B; }
+  .banner.ok { background: #F0FDF4; border: 1px solid #BBF7D0; color: #14532D; }
+  .out { display: grid; grid-template-columns: 58px 1fr auto; gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--pf-slate-200); }
+  .out:last-child { border-bottom: 0; }
+  .out .num { font: 700 22px var(--font-mono); text-align: center; background: var(--pf-cloud); border-radius: 10px; padding: 6px 0; }
+  .out .who { font-weight: 700; }
+  .out .kids { font-size: 13px; color: var(--pf-slate-600); }
+  .out .state { font-size: 12px; margin-top: 3px; display: flex; gap: 5px; align-items: center; }
+  .ok-text { color: #15803D; font-weight: 700; } .wait-text { color: var(--pf-slate-500); font-weight: 600; } .warn-text { color: #C2410C; font-weight: 700; }
+  .empty { color: var(--pf-slate-500); padding: 12px 0; text-align: center; }
+  .muted { color: var(--pf-slate-500); }
+  .foot { display: flex; justify-content: space-between; align-items: center; margin-top: 12px; gap: 10px; flex-wrap: wrap; }
+  .toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); background: var(--pf-midnight); color: #fff; padding: 11px 16px;
+           border-radius: 12px; font-weight: 600; box-shadow: 0 8px 30px rgba(15,23,42,.25); z-index: 10; display: flex; gap: 8px; align-items: center; }
+  .err { color: #B91C1C; font-weight: 600; font-size: 14px; min-height: 1.2em; margin-top: 8px; }
+</style>
+</head>
+<body>
+<header>
+  <img class="lockup" src="/assets/logo/pageforce-primary-dark-no-tm.svg" alt="PageForce">
+  <span class="tag">Pager desk</span>
+  <div class="scanner" id="scannerState"></div>
+</header>
+
+<main>
+  <div class="card">
+    <h2><svg class="icon"><use href="/assets/icons.svg#people"/></svg>Give a pager to a family</h2>
+    <div id="banner"></div>
+    <form id="form" autocomplete="off">
+      <div class="field">
+        <label for="family">Family (last name)</label>
+        <input id="family" maxlength="24" placeholder="Smith" autocapitalize="words">
+      </div>
+      <label>Children</label>
+      <div id="kids"></div>
+      <button class="btn ghost small" type="button" id="addKid"><svg class="icon"><use href="/assets/icons.svg#plus"/></svg>Add child</button>
+
+      <div class="field" style="margin-top:16px">
+        <label for="pager">Pager</label>
+        <div class="pagerline">
+          <input id="pager" inputmode="numeric" maxlength="4" placeholder="--">
+          <button class="btn ghost" type="button" id="camBtn"><svg class="icon"><use href="/assets/icons.svg#scan"/></svg><span>Camera</span></button>
+        </div>
+        <div class="hint" id="pagerHint">Scan the QR code on a free pager's screen, or type the number beside it.</div>
+        <div class="cam hidden" id="cam">
+          <video id="video" playsinline muted></video>
+          <div class="frame"></div>
+          <div class="camnote">Hold the pager's screen up to the camera</div>
+        </div>
+      </div>
+      <button class="btn wide" type="submit" id="assignBtn"><svg class="icon"><use href="/assets/icons.svg#pager"/></svg>Assign pager</button>
+      <div class="err" id="err"></div>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2><svg class="icon"><use href="/assets/icons.svg#pager"/></svg>Pagers out <span class="count" id="outCount">0</span></h2>
+    <div id="out"></div>
+    <div class="foot">
+      <span class="hint" style="margin:0">Scan a returned pager to check it back in.</span>
+      <button class="btn ghost small" type="button" id="returnAll">Return all pagers</button>
+    </div>
+  </div>
+</main>
+
+<script src="/assets/vendor/jsQR.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const ICON = n => `<svg class="icon"><use href="/assets/icons.svg#${n}"/></svg>`;
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
+let rooms = [], assignments = [], lastSeq = null, busy = false;
+
+async function api(path, body) {
+  const r = await fetch(path, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)});
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+
+let toastTimer;
+function toast(html) {
+  document.querySelectorAll('.toast').forEach(t => t.remove());
+  const t = document.createElement('div'); t.className = 'toast'; t.innerHTML = html;
+  document.body.appendChild(t); clearTimeout(toastTimer); toastTimer = setTimeout(() => t.remove(), 3000);
+}
+
+// ---------------------------------------------------------------- children rows
+
+function kidRow(name = '', room = '') {
+  const d = document.createElement('div'); d.className = 'row';
+  const opts = rooms.map(r => `<option${r === room ? ' selected' : ''}>${esc(r)}</option>`).join('');
+  d.innerHTML = `<input class="kname" maxlength="24" placeholder="First name" autocapitalize="words" value="${esc(name)}">
+    <select class="kroom"><option value="">Room</option>${opts}</select>
+    <button class="x" type="button" title="Remove">${ICON('x')}</button>`;
+  if (rooms.length === 1) d.querySelector('.kroom').value = rooms[0];
+  d.querySelector('.x').onclick = () => { if ($('kids').children.length > 1) d.remove(); else { d.querySelector('.kname').value = ''; } };
+  $('kids').appendChild(d);
+  return d;
+}
+$('addKid').onclick = () => kidRow().querySelector('.kname').focus();
+
+function children() {
+  return [...$('kids').children].map(r => ({name: r.querySelector('.kname').value.trim(), room: r.querySelector('.kroom').value}))
+    .filter(c => c.name);
+}
+function formReady() { return children().length > 0 && children().every(c => c.room); }
+
+function resetForm() {
+  $('family').value = ''; $('pager').value = ''; $('kids').innerHTML = ''; kidRow(); $('err').textContent = '';
+  setBanner(''); $('family').focus();
+}
+
+// ---------------------------------------------------------------- banners
+
+function setBanner(html, kind = 'warn') { $('banner').innerHTML = html ? `<div class="banner ${kind}">${html}</div>` : ''; }
+
+function showAssigned(rec) {
+  setBanner(`<span class="grow"><b>Pager ${pad(rec.pager)}</b> is with <b>${esc(rec.label)}</b>.</span>
+    <button class="btn small" type="button" id="retBtn">Check it in</button>`);
+  $('retBtn').onclick = () => returnPager(rec.pager);
+}
+
+// ---------------------------------------------------------------- scans (webcam, scanner, typing)
+
+function onScan(ev) {
+  if (ev.pager == null) { setBanner(`That isn't a PageForce pager code (<span class="mono">${esc(ev.code)}</span>).`, 'bad'); return; }
+  const rec = assignments.find(a => a.pager === ev.pager);
+  if (rec) { showAssigned(rec); return; }
+  setBanner('');
+  $('pager').value = ev.pager;
+  if (formReady()) assign();                         // family already entered: one scan does it
+  else { setBanner(`<span class="grow">Pager <b>${pad(ev.pager)}</b> ready. Add the family, then assign.</span>`, 'ok');
+         ($('family').value ? $('kids').querySelector('.kname') : $('family')).focus(); }
+}
+
+async function assign() {
+  if (busy) return;
+  $('err').textContent = '';
+  const pager = $('pager').value.trim();
+  if (!children().length) { $('err').textContent = 'Add at least one child'; return; }
+  if (!formReady()) { $('err').textContent = 'Pick a room for each child'; return; }
+  if (!pager) { $('err').textContent = 'Scan a pager or type its number'; $('pager').focus(); return; }
+  busy = true; $('assignBtn').disabled = true;
+  try {
+    const rec = await api('/station/api/desk/assign', {family: $('family').value, children: children(), pager});
+    toast(ICON('check') + `Pager ${pad(rec.pager)} &rarr; ${esc(rec.label)}`);
+    resetForm(); await refresh();
+  } catch (e) { $('err').textContent = e.message; }
+  finally { busy = false; $('assignBtn').disabled = false; }
+}
+$('form').onsubmit = e => { e.preventDefault(); assign(); };
+$('pager').oninput = () => { $('pager').value = $('pager').value.replace(/\D/g, ''); $('err').textContent = ''; };
+
+async function returnPager(pager) {
+  try {
+    const r = await api('/station/api/desk/return', {pager});
+    toast(ICON('check') + `Pager ${pad(pager)} checked in` + (r.was ? ` (${esc(r.was.label)})` : ''));
+    setBanner(''); await refresh();
+  } catch (e) { setBanner(esc(e.message), 'bad'); }
+}
+$('returnAll').onclick = async () => {
+  if (!assignments.length) return;
+  if (!confirm(`Check in all ${assignments.length} pagers? Every pager goes back to its QR code.`)) return;
+  await api('/station/api/desk/return_all', {}); toast('Checking in all pagers'); setTimeout(refresh, 800);
+};
+
+// ---------------------------------------------------------------- webcam
+
+let stream = null, scanTimer = null, lastCode = '', lastCodeAt = 0;
+const canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', {willReadFrequently: true});
+
+async function camOn() {
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({video: {width: {ideal: 1280}, height: {ideal: 720}}, audio: false});
+  } catch (e) { setBanner('Couldn\'t start the camera (' + esc(e.message) + '). Type the pager number instead.', 'bad'); return; }
+  $('video').srcObject = stream; await $('video').play().catch(() => {});
+  $('cam').classList.remove('hidden'); $('camBtn').querySelector('span').textContent = 'Stop';
+  try { localStorage.setItem('pf_cam', '1'); } catch (_) {}
+  scanTimer = setInterval(scanFrame, 150);
+}
+function camOff() {
+  clearInterval(scanTimer); scanTimer = null;
+  if (stream) stream.getTracks().forEach(t => t.stop()); stream = null;
+  $('cam').classList.add('hidden'); $('camBtn').querySelector('span').textContent = 'Camera';
+  try { localStorage.setItem('pf_cam', '0'); } catch (_) {}
+}
+$('camBtn').onclick = () => stream ? camOff() : camOn();
+
+function scanFrame() {
+  const v = $('video');
+  if (!v.videoWidth) return;
+  // Decode the middle of the frame at reduced size: fast, and the pager is held there anyway.
+  const sw = v.videoWidth * 0.6, sh = v.videoHeight * 0.8, sx = (v.videoWidth - sw) / 2, sy = (v.videoHeight - sh) / 2;
+  const scale = Math.min(1, 640 / sw);
+  canvas.width = sw * scale; canvas.height = sh * scale;
+  ctx.drawImage(v, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
+  const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+  const q = jsQR(img.data, img.width, img.height, {inversionAttempts: 'dontInvert'});
+  if (!q || !q.data) return;
+  const now = Date.now();
+  if (q.data === lastCode && now - lastCodeAt < 4000) return;     // still holding the same pager up
+  lastCode = q.data; lastCodeAt = now;
+  api('/station/api/desk/scan', {code: q.data, source: 'webcam'}).then(ev => { lastSeq = ev.seq; onScan(ev); }).catch(() => {});
+}
+
+// ---------------------------------------------------------------- pagers out
+
+function stateLine(a) {
+  if (a.confirmed) return `<span class="ok-text">${ICON('check')}Showing on the pager</span>`;
+  const age = Date.now() / 1000 - a.assigned_at;
+  if (age < 20) return `<span class="wait-text">${ICON('clock')}Sending to the pager...</span>`;
+  return `<span class="warn-text">${ICON('alert')}Pager hasn't confirmed: is it on and in range?</span>`;
+}
+
+function renderOut() {
+  $('outCount').textContent = assignments.length;
+  if (!assignments.length) { $('out').innerHTML = '<div class="empty">No pagers out yet.</div>'; return; }
+  $('out').innerHTML = assignments.map(a => `
+    <div class="out">
+      <div class="num">${pad(a.pager)}</div>
+      <div><div class="who">${esc(a.family || a.label)}</div>
+        <div class="kids">${(a.children || []).map(c => esc(c.name) + (c.room ? ' <span class="muted">(' + esc(c.room) + ')</span>' : '')).join(', ') || esc(a.label)}</div>
+        <div class="state">${stateLine(a)}</div></div>
+      <button class="btn ghost small" type="button" data-ret="${a.pager}">Check in</button>
+    </div>`).join('');
+  $('out').querySelectorAll('[data-ret]').forEach(b => b.onclick = () => {
+    if (confirm(`Check in pager ${pad(b.dataset.ret)}? It goes back to its QR code.`)) returnPager(+b.dataset.ret);
+  });
+}
+
+async function refresh() {
+  let s;
+  try { s = await api('/station/api/desk'); } catch (_) { return; }
+  if (!rooms.length && s.rooms.length) { rooms = s.rooms; $('kids').innerHTML = ''; kidRow(); }
+  assignments = s.assignments; renderOut();
+  const sc = s.scanner;
+  $('scannerState').innerHTML = !sc ? '' :
+    `<span class="dot" style="background:${sc.connected ? 'var(--pf-success)' : 'var(--pf-alert)'}"></span>Scanner ${sc.connected ? 'ready' : 'not found'} <span class="mono">${esc(sc.port)}</span>`;
+  // Scans from the hardware scanner arrive here (it talks to the hub, not this window).
+  if (s.scan) {
+    if (lastSeq === null) lastSeq = s.scan.seq;           // don't replay a scan from before this page opened
+    else if (s.scan.seq > lastSeq) { lastSeq = s.scan.seq; onScan(s.scan); }
+  } else if (lastSeq === null) lastSeq = 0;
+}
+
+kidRow();
+refresh();
+setInterval(refresh, 1000);
+try { if (localStorage.getItem('pf_cam') === '1') camOn(); } catch (_) {}
+$('family').focus();
+</script>
+</body>
+</html>

@@ -19,8 +19,9 @@ Console commands:
     urgent <id> <text>     Emergency Page
     clothes <id> <text>    Needs Clothes
     message <id> <text>    General Message
-    assign <id> <text>     show "assigned to" text on the idle screen
-    clear <id>             reset pager to idle
+    assign <id> <text>     give a pager to a family (shown on its idle screen)
+    clear <id>             pager returned: back to its QR code
+    assigned               which pager is with which family
     cancel <id>            withdraw the open page on that pager
     pagers                 last check-in from each pager and repeater
     freq [MHz]             show or set the FORCE frequency (modem only;
@@ -42,6 +43,7 @@ from dataclasses import dataclass, field
 
 import serial  # pip install pyserial
 
+import desk
 import force_proto as fp
 
 HERE = pathlib.Path(__file__).resolve().parent
@@ -57,6 +59,10 @@ DEFAULT_CONFIG = {
     "staff_pin": "1234",
     "web_port": 8080,
     "rooms": ["Nursery", "Toddlers", "Pre-K", "K-1st", "2nd-3rd", "4th-5th"],
+    # Rooms whose families get pagers at the pager desk (empty = all rooms)
+    "desk_rooms": [],
+    # Barcode scanner in serial (COM port) mode, e.g. "COM7"; empty = none
+    "scanner_port": "",
     # The teacher app's four actions (brand guide: Page Parent, Emergency Page,
     # Needs Clothes, General Message). `text` is what the pager shows after the
     # child's name and room; General Message offers `choices`.
@@ -259,6 +265,8 @@ class Hub:
         self.pages: dict[int, OpenPage] = {}          # open page per pager
         self.history: collections.deque[OpenPage] = collections.deque(maxlen=300)
         self.status: dict[int, dict] = {}             # last check-in per node
+        self.assignments = desk.Assignments()         # pager -> family, saved to disk
+        self._repair_at: dict[int, float] = {}        # last ASSIGN/CLEAR repair per pager
         self.raw = False
         self.lock = threading.RLock()
         self.modem = modem_cls(port, self._on_frame, self._log)
@@ -326,17 +334,35 @@ class Hub:
             self._send(type_, dst, payload)
             time.sleep(0.3)
 
-    def assign(self, pager: int, text: str):
-        self._send_twice(fp.T_ASSIGN, pager, fp.assign_payload(text))
-        self._log(f"assign -> pager {pager}: {text}")
+    def assign(self, pager: int, label: str, *, family: str = "",
+               children: list[dict] | None = None, source: str = "console") -> dict:
+        """Give a pager to a family. The pager's idle screen shows `label`."""
+        if not fp.is_pager(pager):
+            raise ValueError(f"pager number must be 1-{0x0EFF}")
+        label = desk.clean(label, desk.LABEL_MAX)
+        if not label:
+            raise ValueError("nothing to show on the pager")
+        rec = {"pager": pager, "label": label, "family": family,
+               "children": children or [], "assigned_at": time.time(),
+               "confirmed": False, "source": source}
+        with self.lock:
+            self.assignments.set(rec)
+            self._repair_at[pager] = time.time()     # a STATUS already in flight isn't a miss
+        self._send_twice(fp.T_ASSIGN, pager, fp.assign_payload(label))
+        self._log(f"assign -> pager {pager}: {label}")
+        return dict(rec)
 
-    def clear(self, pager: int):
+    def clear(self, pager: int) -> dict | None:
+        """Pager returned: forget the family and put its QR code back."""
         with self.lock:
             p = self.pages.pop(pager, None)
             if p and not p.acked_at:
                 p.cancelled = True
+            rec = self.assignments.remove(pager)
+            self._repair_at[pager] = time.time()
         self._send_twice(fp.T_CLEAR, pager)
-        self._log(f"clear -> pager {pager}")
+        self._log(f"clear -> pager {pager}" + (f" (was {rec['label']})" if rec else ""))
+        return rec
 
     def cancel(self, pager: int, msg_id: int | None = None) -> bool:
         with self.lock:
@@ -390,10 +416,36 @@ class Hub:
                 # Keep the best (direct) path if we hear several copies
                 s.update(heard=time.time(), rssi=rssi, snr=snr, path=path)
                 self.status[f.src] = s
+                if fp.is_pager(f.src) and "assigned" in s:
+                    self._reconcile(f.src, s["assigned"])
                 if prev is None:
                     extra = f", relayed {s['relayed']}" if "relayed" in s else ""
                     self._log(f"{fp.node_name(f.src)} checked in {path} "
                               f"(batt {s['batt_mv']} mV, {rssi} dBm{extra})")
+
+    def _reconcile(self, pager: int, showing_family: bool):
+        """Called (under the lock) on each pager STATUS. Confirms an assignment
+        when the pager shows it, and repairs a pager that missed an ASSIGN or
+        CLEAR (it was off, out of range, or rebooted without saved state)."""
+        rec = self.assignments.get(pager)
+        if rec and showing_family:
+            if not rec.get("confirmed"):
+                rec["confirmed"] = True
+                self._log(f"pager {pager} is showing {rec['label']}")
+            return
+        if not rec and not showing_family:
+            return
+        now = time.time()
+        if now - self._repair_at.get(pager, 0) < 5:   # the reply to our own send
+            return
+        self._repair_at[pager] = now
+        if rec:
+            rec["confirmed"] = False
+            self._log(f"pager {pager} isn't showing {rec['label']} - resending")
+            self._send(fp.T_ASSIGN, pager, fp.assign_payload(rec["label"]))
+        else:
+            self._log(f"pager {pager} shows a family the hub doesn't have - clearing it")
+            self._send(fp.T_CLEAR, pager)
 
     # ---------------------------------------------------------------- retries
 
@@ -476,6 +528,13 @@ def run_console(hub: Hub):
                     print(f"  no open page on pager {args[0]}")
             elif cmd == "pagers":
                 hub.print_pagers()
+            elif cmd == "assigned":
+                items = hub.assignments.all()
+                if not items:
+                    print("  no pagers assigned")
+                for a in sorted(items, key=lambda a: a["pager"]):
+                    ok = "on pager" if a.get("confirmed") else "not confirmed yet"
+                    print(f"  pager {a['pager']:>3}  {a['label']}  ({ok})")
             elif cmd == "freq":
                 if args:
                     f = float(args[0])
@@ -492,7 +551,7 @@ def run_console(hub: Hub):
             elif cmd in ("quit", "exit", "q"):
                 return
             else:
-                print("  commands: page | urgent | clothes | message | assign | clear | cancel | pagers | freq | raw | quit")
+                print("  commands: page | urgent | clothes | message | assign | clear | assigned | cancel | pagers | freq | raw | quit")
         except ValueError as e:
             print(f"  {e}")
 

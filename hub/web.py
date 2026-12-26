@@ -27,8 +27,9 @@ STATION = HERE / "web" / "station.html"
 ASSETS = HERE / "web" / "assets"
 ASSET_TYPES = {".woff2": "font/woff2", ".png": "image/png", ".svg": "image/svg+xml", ".ico": "image/x-icon",
                ".txt": "text/plain; charset=utf-8", ".css": "text/css; charset=utf-8",
-               ".webmanifest": "application/manifest+json"}
+               ".webmanifest": "application/manifest+json", ".js": "text/javascript; charset=utf-8"}
 SIGN = HERE / "web" / "sign.html"
+DESK = HERE / "web" / "desk.html"
 LOCAL_IPS = {"127.0.0.1", "::1", "::ffff:127.0.0.1"}
 
 SESSION_HOURS = 12
@@ -68,6 +69,8 @@ class WebApp:
         self.hub = hub
         self.cfg = cfg
         self.station = station
+        import desk
+        self.desk = desk.Desk(hub, cfg)
         self.sessions: dict[str, float] = {}           # token -> expiry
         self.bad_pins: dict[str, list[float]] = {}     # ip -> failure times
         self.lock = threading.Lock()
@@ -245,6 +248,14 @@ def make_handler(app: WebApp):
                     room = parse_qs(urlparse(self.path).query).get("room", [None])[0]
                     self._json(HTTPStatus.OK, {"now": time.time(),
                                                "pages": app.hub.snapshot_pages(room or None)})
+            elif path == "/api/roster":
+                # Children in the teacher's room with their pager, from the pager desk
+                if self._authed():
+                    from urllib.parse import parse_qs, urlparse
+                    room = parse_qs(urlparse(self.path).query).get("room", [""])[0]
+                    with app.hub.lock:
+                        roster = app.hub.assignments.in_room(room)
+                    self._json(HTTPStatus.OK, {"roster": roster})
             elif path == "/api/nodes":
                 if self._authed():
                     with app.hub.lock:
@@ -264,6 +275,10 @@ def make_handler(app: WebApp):
                 return self._file(STATION)
             if path == "/station/sign":
                 return self._file(SIGN)
+            if path == "/station/desk":
+                return self._file(DESK)
+            if path == "/station/api/desk":
+                return self._json(HTTPStatus.OK, app.desk.state())
             if path == "/station/api/overview":
                 url = teacher_url(app.cfg)
                 modem = app.hub.modem
@@ -303,6 +318,8 @@ def make_handler(app: WebApp):
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
         def _station_post(self, path: str, body: dict):
+            if path.startswith("/station/api/desk/"):
+                return self._desk_post(path[len("/station/api/desk/"):], body)
             import station as station_mod
             st = app.station
             if st is None:
@@ -316,6 +333,23 @@ def make_handler(app: WebApp):
                 except (station_mod.StationError, ValueError) as e:
                     return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
                 return self._json(HTTPStatus.OK, job.to_dict())
+            return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def _desk_post(self, action: str, body: dict):
+            d = app.desk
+            try:
+                if action == "scan":
+                    return self._json(HTTPStatus.OK, d.record_scan(str(body.get("code", "")),
+                                                                   str(body.get("source", "desk"))[:12]))
+                if action == "assign":
+                    return self._json(HTTPStatus.OK, d.assign(body))
+                if action == "return":
+                    rec = d.release(body.get("pager", ""))
+                    return self._json(HTTPStatus.OK, {"ok": True, "was": rec})
+                if action == "return_all":
+                    return self._json(HTTPStatus.OK, {"ok": True, "count": d.release_all()})
+            except ValueError as e:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
         def do_POST(self):

@@ -10,6 +10,11 @@
     "2nd-3rd",
     "4th-5th"
   ],
+  "desk_rooms": [
+    "Nursery",
+    "Toddlers"
+  ],
+  "scanner_port": "",
   "actions": {
     "page": {
       "label": "Page Parent",
