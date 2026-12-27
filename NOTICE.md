@@ -57,3 +57,11 @@ The pager draws its QR code with the `qrcode` component that ships inside the
 ESP32 Arduino core (ESP-IDF, Apache License 2.0). Nothing from it is copied
 into this repository.
 
+
+## Report fonts and ReportLab
+
+`hub/report_assets/*.ttf` are static instances of the same Inter, Space
+Grotesk and JetBrains Mono fonts as the web app (SIL Open Font License 1.1,
+`hub/report_assets/OFL-LICENSES.txt`), made with fontTools so the PDF library
+can embed them. PDFs are built with ReportLab (BSD licence), installed from
+`requirements.txt`, not copied here.

@@ -1,3 +1,4 @@
 pyserial>=3.5
 segno>=1.6
 esptool>=5.0
+reportlab>=4.0

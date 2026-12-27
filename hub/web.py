@@ -73,6 +73,10 @@ def pin_is_set(cfg: dict) -> bool:
     return str(cfg.get("staff_pin", "")) not in UNSET_PINS
 
 
+def admin_pin_is_set(cfg: dict) -> bool:
+    return len(str(cfg.get("admin_pin", ""))) >= 6
+
+
 def save_config(cfg: dict, path: pathlib.Path):
     """Write config.json atomically (keys starting with _ are runtime-only)."""
     data = {k: v for k, v in cfg.items() if not k.startswith("_")}
@@ -90,6 +94,7 @@ class WebApp:
         self.desk = desk.Desk(hub, cfg)
         self.sessions: dict[str, float] = {}           # token -> expiry
         self.bad_pins: dict[str, list[float]] = {}     # ip -> failure times
+        self.bad_admin: list[float] = []               # wrong admin PINs (station only)
         self.lock = threading.Lock()
 
     # ---------------------------------------------------------------- auth
@@ -105,10 +110,13 @@ class WebApp:
                 return None                    # no logins until a PIN is set in Settings
             if not secrets.compare_digest(str(pin), str(self.cfg["staff_pin"])):
                 fails.append(now)
+                if len(fails) == MAX_BAD_PINS:
+                    self.hub.ev("pin_locked", actor=ip, attempts=len(fails))
                 return None
             token = secrets.token_urlsafe(24)
             self.sessions[token] = now + SESSION_HOURS * 3600
-            return token
+        self.hub.ev("teacher_signin", actor=ip)
+        return token
 
     # ---------------------------------------------------------------- settings
 
@@ -118,6 +126,8 @@ class WebApp:
         acts = hub_mod.actions(self.cfg)
         return {
             "pin_set": pin_is_set(self.cfg),
+            "admin_pin_set": admin_pin_is_set(self.cfg),
+            "name_retention_days": int(self.cfg.get("name_retention_days", 90)),
             "rooms": self.cfg.get("rooms", []),
             "desk_rooms": self.cfg.get("desk_rooms", []),
             "actions": {k: {"label": a.get("label", ""), "text": a.get("text", ""),
@@ -141,6 +151,17 @@ class WebApp:
             if pin in UNSET_PINS:
                 raise ValueError("Pick a PIN that isn't 1234")
             new["staff_pin"] = pin
+        if "admin_pin" in body and str(body["admin_pin"]).strip():
+            apin = str(body["admin_pin"]).strip()
+            if admin_pin_is_set(cfg) and not self.admin_ok(str(body.get("admin_pin_current", ""))):
+                raise ValueError("Enter the current admin PIN to change it")
+            if not apin.isdigit() or not 6 <= len(apin) <= 12:
+                raise ValueError("The admin PIN must be 6 to 12 digits")
+            if apin == new.get("staff_pin", str(cfg.get("staff_pin", ""))):
+                raise ValueError("The admin PIN must be different from the staff PIN")
+            new["admin_pin"] = apin
+        if "church_name" in body:
+            new["church_name"] = self.clean(body["church_name"], 80)
         if "rooms" in body:
             rooms = []
             for r in body["rooms"]:
@@ -181,7 +202,105 @@ class WebApp:
             self.hub._log("staff PIN changed in Settings; teachers sign in again")
         else:
             self.hub._log("settings saved")
+        changed = sorted(("admin PIN" if k == "admin_pin" else "staff PIN" if k == "staff_pin"
+                          else "church name" if k == "church_name" else k) for k in new)
+        if changed:
+            self.hub.ev("settings_changed", actor="hub station", what=changed)
         return {"ok": True, "restart_needed": restart, **self.settings()}
+
+    # ---------------------------------------------------------------- reports
+
+    def admin_ok(self, pin: str) -> bool:
+        """The admin PIN opens the sealed audit log. Five wrong tries lock it for 5 minutes."""
+        now = time.time()
+        with self.lock:
+            self.bad_admin = [t for t in self.bad_admin if now - t < 300]
+            if len(self.bad_admin) >= MAX_BAD_PINS or not admin_pin_is_set(self.cfg):
+                return False
+            if secrets.compare_digest(str(pin), str(self.cfg["admin_pin"])):
+                return True
+            self.bad_admin.append(now)
+            locked = len(self.bad_admin) == MAX_BAD_PINS
+        if locked:
+            self.hub.ev("pin_locked", actor="hub station (admin PIN)", attempts=MAX_BAD_PINS)
+        return False
+
+    def reports_meta(self) -> dict:
+        import events as ev_mod
+        import reports
+        return {"presets": reports.PRESETS, "types": ev_mod.TYPES, "groups": ev_mod.GROUPS,
+                "church_name": self.cfg.get("church_name", ""), "rooms": self.cfg.get("rooms", []),
+                "retention_days": int(self.cfg.get("name_retention_days", 90)),
+                "admin_pin_set": admin_pin_is_set(self.cfg)}
+
+    def report_subjects(self, start: str, end: str) -> dict:
+        """Children, families and pagers seen in the period, for the subject picker."""
+        import reports
+        t0, t1 = reports.day_range(start, end)
+        kids, fams, pagers = set(), set(), set()
+        for e in self.hub.events.query(since=t0, until=t1, limit=20000):
+            for n in (e.get("child") or "").split(", "):
+                if n:
+                    kids.add(n)
+            if e.get("family"):
+                fams.add(e["family"])
+            if e.get("pager") is not None:
+                pagers.add(e["pager"])
+        return {"children": sorted(kids), "families": sorted(fams), "pagers": sorted(pagers)}
+
+    def build_report(self, body: dict) -> dict:
+        import reports
+        rid = str(body.get("report") or "service_summary")
+        if rid not in reports.PRESETS:
+            raise ValueError("Unknown report")
+        start, end = str(body.get("start") or ""), str(body.get("end") or "")
+        try:
+            t0, t1 = reports.day_range(start, end)
+        except ValueError:
+            raise ValueError("Pick a valid date")
+        subject = self.clean(str(body.get("subject") or ""), 60)
+        pager = body.get("pager")
+        pager = int(pager) if str(pager or "").strip().isdigit() else None
+        if rid == "incident" and not subject and pager is None:
+            raise ValueError("Choose a child, family or pager for the incident report")
+        room = self.clean(str(body.get("room") or ""), 24)
+        types = [t for t in (body.get("types") or []) if isinstance(t, str)]
+        evs = self.hub.events.query(since=t0, until=t1, q=subject, pager=pager, room=room)
+        church = self.clean(str(body.get("church") if body.get("church") is not None
+                                else self.cfg.get("church_name", "")), 80)
+        return reports.build(rid, evs, start=start, end=end, subject=subject, pager=pager, types=types,
+                             church=church, retention_days=int(self.cfg.get("name_retention_days", 90)))
+
+    def report_pdf(self, body: dict) -> tuple[bytes, str]:
+        import reports
+        r = self.build_report(body)
+        if r["church"] != self.cfg.get("church_name", ""):
+            self.save_settings({"church_name": r["church"]})       # remember the name for next time
+        data, fp_ = reports.pdf(r, seal=self.hub.events.audit.head)
+        self.hub.ev("report_exported", actor="hub station", report=r["title"], period=r["period"],
+                    subject=r["subject"] or None, fingerprint=fp_)
+        return data, reports.filename(r)
+
+    def audit_status(self) -> dict:
+        v = self.hub.events.audit.verify()
+        return {**v, "seq": self.hub.events.audit.seq}
+
+    def audit_entries(self, start: str, end: str, limit: int = 500) -> dict:
+        import events as ev_mod
+        import reports
+        t0, t1 = reports.day_range(start, end)
+        rows = self.hub.events.audit.entries(t0, t1)
+        for r in rows:
+            r["label"] = ev_mod.TYPES.get(r.get("type"), r.get("type"))
+            r["what"] = reports.describe(r)
+        return {"total": len(rows), "entries": rows[-limit:]}
+
+    def audit_package(self, start: str, end: str) -> tuple[bytes, str]:
+        import audit_export
+        church = self.cfg.get("church_name", "")
+        data, name, head = audit_export.package(self.hub.events.audit, start, end, church)
+        self.hub.ev("audit_exported", actor="hub station", start=start, end=end, seal=head)
+        return data, name
 
     def locked_out(self, ip: str) -> bool:
         now = time.time()
@@ -315,6 +434,15 @@ def make_handler(app: WebApp):
             self._json(HTTPStatus.FORBIDDEN, {"error": "Only available on the hub PC"})
             return False
 
+        def _download(self, data: bytes, ctype: str, filename: str):
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Cache-Control", "no-store")
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
         def _file(self, path: pathlib.Path, ctype: str = "text/html; charset=utf-8", cache: str = "no-store"):
             data = path.read_bytes()
             self.send_response(HTTPStatus.OK)
@@ -398,6 +526,13 @@ def make_handler(app: WebApp):
                 return self._json(HTTPStatus.OK, app.desk.state())
             if path == "/station/api/settings":
                 return self._json(HTTPStatus.OK, app.settings())
+            if path == "/station/api/reports":
+                return self._json(HTTPStatus.OK, app.reports_meta())
+            if path == "/station/api/reports/subjects":
+                try:
+                    return self._json(HTTPStatus.OK, app.report_subjects(q.get("start", [""])[0], q.get("end", [""])[0]))
+                except ValueError:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": "Pick a valid date"})
             if path == "/station/api/log":
                 return self._json(HTTPStatus.OK, {"log": [{"t": t, "msg": m} for t, m in list(app.hub.logbuf)[-200:]]})
             if path == "/station/api/overview":
@@ -444,6 +579,8 @@ def make_handler(app: WebApp):
                     return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
             if path.startswith("/station/api/desk/"):
                 return self._desk_post(path[len("/station/api/desk/"):], body)
+            if path.startswith("/station/api/reports/") or path.startswith("/station/api/audit/"):
+                return self._report_post(path, body)
             import station as station_mod
             st = app.station
             if st is None:
@@ -457,6 +594,35 @@ def make_handler(app: WebApp):
                 except (station_mod.StationError, ValueError) as e:
                     return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
                 return self._json(HTTPStatus.OK, job.to_dict())
+            return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
+
+        def _report_post(self, path: str, body: dict):
+            try:
+                if path == "/station/api/reports/preview":
+                    return self._json(HTTPStatus.OK, app.build_report(body))
+                if path == "/station/api/reports/pdf":
+                    data, name = app.report_pdf(body)
+                    return self._download(data, "application/pdf", name)
+                if path == "/station/api/reports/church":
+                    app.save_settings({"church_name": str(body.get("church_name", ""))})
+                    return self._json(HTTPStatus.OK, {"ok": True, "church_name": app.cfg.get("church_name", "")})
+                # ---- sealed audit log: every call needs the admin PIN
+                if not admin_pin_is_set(app.cfg):
+                    return self._json(HTTPStatus.FORBIDDEN, {"error": "Set an admin PIN in Settings first",
+                                                             "need_setup": True})
+                if not app.admin_ok(str(body.get("admin_pin", ""))):
+                    return self._json(HTTPStatus.UNAUTHORIZED,
+                                      {"error": "Wrong admin PIN (5 wrong tries locks it for 5 minutes)"})
+                if path == "/station/api/audit/status":
+                    return self._json(HTTPStatus.OK, app.audit_status())
+                if path == "/station/api/audit/entries":
+                    return self._json(HTTPStatus.OK, app.audit_entries(str(body.get("start", "")),
+                                                                       str(body.get("end", ""))))
+                if path == "/station/api/audit/export":
+                    data, name = app.audit_package(str(body.get("start", "")), str(body.get("end", "")))
+                    return self._download(data, "application/zip", name)
+            except ValueError as e:
+                return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
         def _desk_post(self, action: str, body: dict):

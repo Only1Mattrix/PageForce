@@ -50,6 +50,7 @@ from dataclasses import dataclass, field
 import serial  # pip install pyserial
 
 import desk
+import events
 import force_proto as fp
 
 import paths
@@ -58,6 +59,7 @@ HERE = paths.HERE
 LOG_DIR = paths.LOGS
 
 # Timing (seconds). Generous enough for a frame to cross a few repeaters.
+BATT_LOW_MV = 3550          # a pager or repeater below this is logged as low battery
 RX_ACK_TIMEOUT = 2.0       # wait this long for ACK_RX before resending
 MAX_SENDS = 5              # give up on delivery after this many tries
 REPAGE_EVERY = 30          # resend an unacknowledged page this often
@@ -295,9 +297,10 @@ class RadioLink:
 
     RETRY_S = 3
 
-    def __init__(self, port: str | None, on_frame, on_log, on_connect):
+    def __init__(self, port: str | None, on_frame, on_log, on_connect, on_event=None):
         self.fixed_port = port                 # None = find it automatically
         self.on_frame, self.on_log, self.on_connect = on_frame, on_log, on_connect
+        self.on_event = on_event or (lambda *a, **k: None)
         self.m: Modem | None = None
         self.port: str | None = None
         self.info: dict | None = None          # its INFO line (board, fw, mac, freq)
@@ -377,6 +380,7 @@ class RadioLink:
             return
         if self.m:                             # it was connected and the port failed
             self.on_log(f"radio: lost the hub modem on {self.port} - is it unplugged?")
+            self.on_event("radio_lost", port=self.port)
             self.m.close()
             self.m = None
             self._warned = False
@@ -396,6 +400,7 @@ class RadioLink:
                 return
             self.m, self.port, self.info, self._warned = m, port, info, False
         self.on_log(f"radio: connected to the hub modem on {port} ({m.board})")
+        self.on_event("radio_connected", port=port, board=m.board)
         self.on_connect()
 
     def _find(self) -> tuple[str | None, dict | None]:
@@ -444,9 +449,13 @@ class NullModem:
 
 
 class Hub:
-    def __init__(self, port: str | None, config: dict, modem_cls=None):
+    def __init__(self, port: str | None, config: dict, modem_cls=None, event_store=None):
         self.logbuf: collections.deque = collections.deque(maxlen=400)   # recent log, for the station
         self.cfg = config
+        # what happened, for the Reports tab and the sealed audit log
+        self.events = event_store or events.EventStore(
+            retention_days=int(config.get("name_retention_days", 90)))
+        self._batt_warned: dict[int, float] = {}
         self.seq = 0
         self.msg_id = int(time.time()) & 0xFFFF
         self.pages: dict[int, OpenPage] = {}          # open page per pager
@@ -461,13 +470,32 @@ class Hub:
         self.lock = threading.RLock()
         if modem_cls is None:
             # the real radio: found and reconnected automatically
-            self.modem = RadioLink(port, self._on_frame, self._log, self._sync_frequency)
+            self.modem = RadioLink(port, self._on_frame, self._log, self._sync_frequency,
+                                   on_event=lambda t, **kw: self.ev(t, **kw))
         else:
             self.modem = modem_cls(port, self._on_frame, self._log)
             if not self.modem.ping():
                 self._log("no PONG from the modem - is the modem firmware flashed?")
             self._sync_frequency()
         threading.Thread(target=self._scheduler, daemon=True).start()
+        self.ev("hub_started", detail_version=getattr(fp, "PROTO_VERSION", 1))
+
+    def ev(self, type_: str, p: "OpenPage | None" = None, **f):
+        """Record an event, filled in from a page where there is one."""
+        if p is not None:
+            f.setdefault("pager", p.pager)
+            f.setdefault("room", p.room or None)
+            f.setdefault("child", p.child or None)
+            f.setdefault("kind", fp.KIND_NAMES.get(p.kind, "page"))
+            f.setdefault("text", p.text)
+            f.setdefault("actor", p.sender)
+            f.setdefault("ref", p.group or str(p.msg_id))
+            if p.staff:
+                f.setdefault("staff", p.staff)
+            rec = self.assignments.get(p.pager)
+            if rec and rec.get("family"):
+                f.setdefault("family", rec["family"])
+        self.events.record(type_, **{k.replace("detail_", ""): v for k, v in f.items()})
 
     def radio_state(self) -> dict:
         m = self.modem
@@ -533,6 +561,7 @@ class Hub:
         with self.lock:
             p = self._open(pager, text, kind, room=room, child=child, sender=sender)
             self.history.appendleft(p)
+        self.ev("page_sent", p)
         self._send_page(p)
         label = {fp.KIND_EMERGENCY: "EMERGENCY page", fp.KIND_CLOTHES: "clothes page",
                  fp.KIND_GENERAL: "message"}.get(kind, "page")
@@ -571,6 +600,8 @@ class Hub:
                                   group=group, staff=g["name"]) for g in guards]
             self.history.appendleft(members[0])     # the group shows once in the history
             self.groups[group] = members
+        self.ev("security_call", members[0], pager=None, staff=", ".join(g["name"] for g in guards) or None,
+                pagers=[g["pager"] for g in guards])
         for p in members:
             self._send_page(p)
         names = ", ".join(g["name"] or f"pager {g['pager']}" for g in guards)
@@ -591,6 +622,8 @@ class Hub:
         for m in live:
             self._send_twice(fp.T_CANCEL, m.pager, fp.cancel_payload(m.msg_id))
         self._log(f"cancelled security call {group}")
+        if members:
+            self.ev("page_cancelled", members[0], pager=None)
         t = self.find_groups.get(group)
         loc = self.locates.get(t) if t is not None else None
         if loc and loc["group"] == group and loc["state"] in ("paging", "searching"):
@@ -631,6 +664,8 @@ class Hub:
             self.find_groups[loc["group"]] = target
         self._send_locate(loc)
         self._log(f"FIND pager {target}: security paged ({text})")
+        self.ev("find_started", pager=target, room=room or None, actor=sender, ref=loc["group"],
+                family=(rec or {}).get("family") or None, text=text, zone=zone or None)
         return dict(loc)
 
     def _send_locate(self, loc: dict):
@@ -649,6 +684,7 @@ class Hub:
                 return
             loc.update(state="searching", guard=guard.staff or f"pager {guard.pager}", guard_pager=guard.pager)
         self._log(f"FIND pager {target}: {loc['guard']} is looking")
+        self.ev("find_searching", pager=target, staff=loc["guard"], room=loc["room"] or None, ref=loc["group"])
         threading.Thread(target=lambda: (time.sleep(0.6), self._send_locate(loc)), daemon=True).start()
 
     def stop_find(self, target: int, how: str = "stopped") -> dict | None:
@@ -668,6 +704,8 @@ class Hub:
                 self.cancel_group(group)          # nobody had answered: stop the security call too
         threading.Thread(target=send, daemon=True).start()
         self._log(f"FIND pager {target}: {how}" + (f" ({loc['guard']})" if loc["guard"] else ""))
+        self.ev("find_ended", pager=target, staff=loc["guard"] or None, room=loc["room"] or None,
+                ref=loc["group"], how=how, seconds=int(loc["ended"] - loc["started"]))
         return dict(loc)
 
     def locate_info(self, target: int, since: float = 0) -> dict | None:
@@ -707,6 +745,10 @@ class Hub:
             self._repair_at[pager] = time.time()     # a STATUS already in flight isn't a miss
         self._send_twice(fp.T_ASSIGN, pager, fp.assign_payload(label))
         self._log(f"assign -> pager {pager}: {label}")
+        self.ev("pager_assigned", pager=pager, family=family or None, staff=staff or None, actor=source,
+                child=", ".join(c["name"] for c in (children or [])) or None,
+                room=", ".join(sorted({c["room"] for c in (children or []) if c.get("room")})) or None,
+                role=role or None)
         return dict(rec)
 
     def clear(self, pager: int) -> dict | None:
@@ -720,6 +762,10 @@ class Hub:
             self._repair_at[pager] = time.time()
         self._send_twice(fp.T_CLEAR, pager)
         self._log(f"clear -> pager {pager}" + (f" (was {rec['label']})" if rec else ""))
+        if rec:
+            self.ev("pager_returned", pager=pager, family=rec.get("family") or None, staff=rec.get("staff") or None,
+                    child=", ".join(c["name"] for c in rec.get("children", [])) or None,
+                    minutes=int((time.time() - rec.get("assigned_at", time.time())) / 60))
         return rec
 
     def cancel(self, pager: int, msg_id: int | None = None) -> bool:
@@ -731,6 +777,7 @@ class Hub:
             p.cancelled = True
         self._send_twice(fp.T_CANCEL, pager, fp.cancel_payload(p.msg_id))
         self._log(f"cancelled page {p.msg_id} on pager {pager}")
+        self.ev("page_cancelled", p)
         return True
 
     # ---------------------------------------------------------------- rx
@@ -750,6 +797,7 @@ class Hub:
 
         stop: list[OpenPage] = []
         update: list[OpenPage] = []
+        evs: list = []                         # events to record once the lock is released
         finder: OpenPage | None = None
         found: int | None = None
         with self.lock:
@@ -763,6 +811,8 @@ class Hub:
                     dt = p.delivered_at - p.created
                     self._log(f"DELIVERED  pager {f.src} in {dt:.1f}s, {path} "
                               f"(pager heard {a['rssi']} dBm, we heard {rssi} dBm)")
+                    evs.append(("page_delivered", p, {"seconds": round(dt, 1), "path": path,
+                                                      "rssi": a["rssi"]}))
             elif f.type == fp.T_ACK_USER:
                 a = fp.parse_ack_user(f.payload)
                 if p and a["msg_id"] == p.msg_id and p.acked_at is None and not p.cancelled:
@@ -771,6 +821,8 @@ class Hub:
                         p.delivered_at, p.path = p.acked_at, path
                     dt = p.acked_at - p.created
                     who = p.staff or "parent"
+                    evs.append(("security_responded" if p.group else "page_acknowledged", p,
+                                {"seconds": round(dt, 1)}))
                     self._log(f"ACKNOWLEDGED  pager {f.src} - {who} pressed the button "
                               f"after {dt:.0f}s")
                     if p.group in self.find_groups:
@@ -803,12 +855,19 @@ class Hub:
                 # Keep the best (direct) path if we hear several copies
                 s.update(heard=time.time(), rssi=rssi, snr=snr, path=path)
                 self.status[f.src] = s
+                mv = s.get("batt_mv") or 0
+                if 2500 < mv < BATT_LOW_MV and time.time() - self._batt_warned.get(f.src, 0) > 6 * 3600:
+                    self._batt_warned[f.src] = time.time()
+                    evs.append(("battery_low", None, {"pager": f.src if fp.is_pager(f.src) else None,
+                                                      "node": fp.node_name(f.src), "mv": mv}))
                 if fp.is_pager(f.src) and "assigned" in s:
                     self._reconcile(f.src, s["assigned"])
                 if prev is None:
                     extra = f", relayed {s['relayed']}" if "relayed" in s else ""
                     self._log(f"{fp.node_name(f.src)} checked in {path} "
                               f"(batt {s['batt_mv']} mV, {rssi} dBm{extra})")
+        for t, pg, extra in evs:
+            self.ev(t, pg, **extra) if pg is not None else self.ev(t, **extra)
         if stop or update:
             self._tell_other_guards(p, stop, update)
         if finder:
@@ -906,6 +965,7 @@ class Hub:
                 p.undeliverable = True
                 self._log(f"NOT DELIVERED  pager {p.pager} after {p.sends} tries "
                           f"- out of range, off, or dead battery")
+                self.ev("page_not_delivered", p, tries=p.sends)
             if now - p.last_send >= REPAGE_EVERY:
                 self._send_page(p)
         else:
@@ -915,6 +975,7 @@ class Hub:
                 p.escalated = True
                 self._log(f"NO RESPONSE  pager {p.pager} delivered but not "
                           f"acknowledged after {ESCALATE_AFTER}s - send a runner")
+                self.ev("page_no_response", p, seconds=int(now - p.created))
 
     # ---------------------------------------------------------------- views
 

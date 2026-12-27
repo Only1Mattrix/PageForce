@@ -25,6 +25,9 @@ the parent presses a button to acknowledge. PageForce is the product; the
 | `hub/web.py`, `hub/web/` | Teacher phone app, hub station page, classroom sign |
 | `hub/station.py` | Setup station: firmware store, USB flasher, device registry |
 | `hub/paths.py` | Where settings, devices, assignments and logs live (source folder, or ProgramData for the installed app) |
+| `hub/events.py` | Event store for reports (`pageforce.db`) and the sealed, hash-chained audit log (`audit/audit.jsonl`) |
+| `hub/reports.py`, `hub/report_assets/` | Pre-configured reports and branded PDF export (fonts and logo for the PDFs) |
+| `hub/audit_export.py`, `hub/verify_audit.py` | Audit log export package, and the stand-alone checker that ships inside it |
 | `hub/desk.py`, `hub/web/desk.html` | Pager desk: which pager is with which family; webcam/scanner/typed pager scans |
 | `hub/web/assets/` | Brand assets: vector logos, app icons, fonts, icons, design tokens (`pageforce.css`) |
 | `hub/config.example.json` | Frequency, staff PIN, rooms, page actions; copy to `config.json` |
@@ -72,6 +75,8 @@ On the hub station's **Settings** tab:
 - **Page wording**: each button's name and the message the pager shows, and
   the General Message choices.
 - **Barcode scanner** (optional) for the pager desk.
+- **Admin PIN**: opens the sealed audit log (see Reports). 6-12 digits,
+  different from the staff PIN; changing it needs the current one.
 
 Everything is saved to `config.json` (in `hub\` when run from source, or
 `C:\ProgramData\PageForce\` for the installed app). Two settings are still
@@ -82,6 +87,45 @@ address isn't the right one.
 ### 5. Logs
 The hub writes a log file per day to `hub\logs\` (or
 `C:\ProgramData\PageForce\logs\`), so nothing depends on the console window.
+
+### 5b. Reports
+Every page, answer, security call, search, pager hand-out and return, radio
+drop-out, low battery, sign-in and settings change is recorded. The
+**Reports** tab turns that into branded PDFs (church name at the top of every
+page, set in the field at the top of the tab):
+
+| Report | For |
+|---|---|
+| Service summary | One service at a glance: pages, answer times, security, pagers out |
+| Incident report | One child, family or pager, minute by minute, with staff notes and signature lines |
+| Emergencies and security | Emergency pages, security calls and pager searches with responders and times |
+| Unanswered pages | Pages not answered or not delivered, and how each ended |
+| Pager hand-out log | Which family had which pager, out and back |
+| System health | Hub start-ups, radio connections, low batteries, devices set up |
+| Access and changes | Sign-ins, wrong-PIN lockouts, settings changes, exports |
+| Event log | Every event matching the chosen event types |
+
+Filter by dates, child or family, pager and room. Teachers are identified by
+room and phone address (there's no per-teacher sign-in). Each PDF carries a
+fingerprint of its contents and the audit log's current seal in the footer.
+
+**Names are kept 90 days** in the reports database (`name_retention_days` in
+`config.json`); after that children's and families' names and page wording
+are removed and the counts and times stay.
+
+**Sealed audit log.** The small *Sealed audit log* link at the bottom of the
+Reports tab opens it with the admin PIN. It's an append-only file
+(`audit\audit.jsonl`) where each entry carries the SHA-256 of the entry
+before it, so changing, removing or reordering any entry breaks the chain,
+and the hub shows where. Names are kept in it (removing them would break the
+chain). It's tamper-evident, not tamper-proof: someone with access to the
+laptop could delete the whole file, so write down or email the seal shown
+there now and then. *Export for investigators* makes a zip with a PDF of the
+chosen dates, the complete log, `verify_audit.py` (anyone with Python can run
+`python verify_audit.py audit.jsonl`), and file fingerprints.
+
+`pageforce.db` and `audit\` hold children's names: they're in `.gitignore`;
+back them up like any other private church records.
 
 ### 6. Set up pagers and repeaters
 Plug each pager or repeater into the hub PC by USB (antenna on, any serial

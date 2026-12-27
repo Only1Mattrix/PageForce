@@ -457,6 +457,10 @@ class Station:
             job.step = f"Ready: {label}, firmware v{info.get('fw')}, {info.get('freq'):.3f} MHz"
             self._log(job, job.step)
             self.hub._log(f"station: {job.step} ({info.get('mac')})")
+            if hasattr(self.hub, "ev"):
+                self.hub.ev("device_setup", pager=info.get("id") if job.role == "pager" else None,
+                            role=job.role, node_id=info.get("id"), fw=info.get("fw"), mac=info.get("mac"),
+                            flashed=job.action == "flash", actor="hub station")
         except Exception as e:                       # noqa: BLE001 - surface every failure to the UI
             job.state = "failed"
             job.error = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__

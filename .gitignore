@@ -15,3 +15,7 @@ hub/assignments.tmp
 scripts/pf_bitmaps_preview.png
 hub/logs/
 hub/config.tmp
+# Reports database and sealed audit log: children's names, never commit
+hub/pageforce.db
+hub/pageforce.db-journal
+hub/audit/

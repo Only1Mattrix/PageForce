@@ -83,6 +83,51 @@
   .bad-text { color: #B91C1C; font-weight: 700; }
   .flag { display: inline-flex; align-items: center; gap: 5px; font: 700 12px var(--font-ui); padding: 4px 9px; border-radius: 999px; }
   .flag.update { background: #FFEDD5; color: #9A3412; } .flag.bad { background: #FEE2E2; color: #991B1B; }
+  main.wide { grid-template-columns: 1fr; } main.wide > aside { display: none; }
+  #tab-reports input, #tab-reports select, #tab-settings .apin input { font: 15px var(--font-ui); padding: 9px 11px; border: 1px solid var(--pf-slate-300);
+      border-radius: 10px; background: #fff; color: var(--pf-midnight); }
+  .rp-church { display: flex; gap: 14px; align-items: center; background: var(--pf-midnight); color: #fff; border: 0; }
+  .rp-church label { font: 600 12px var(--font-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--pf-sky); white-space: nowrap; }
+  .rp-church input { flex: 1; font: 600 18px var(--font-display) !important; }
+  .presets { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; }
+  .preset { text-align: left; border: 1.5px solid var(--pf-slate-200); background: #fff; border-radius: 12px; padding: 11px 13px; cursor: pointer; font: 14px var(--font-ui); color: inherit; }
+  .preset b { display: block; font: 600 14px var(--font-display); margin-bottom: 3px; }
+  .preset span { color: var(--pf-slate-500); font-size: 12.5px; line-height: 1.35; display: block; }
+  .preset.on { border-color: var(--pf-orange); box-shadow: inset 0 0 0 1px var(--pf-orange); background: #FFF7ED; }
+  .filters { display: grid; grid-template-columns: auto 1fr; gap: 12px 16px; align-items: center; margin-top: 18px; }
+  .filters > label { font: 600 12px var(--font-ui); letter-spacing: .08em; text-transform: uppercase; color: var(--pf-slate-500); }
+  .frow { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .pill { border: 1.5px solid var(--pf-slate-300); background: #fff; border-radius: 99px; padding: 6px 12px; font: 600 13px var(--font-ui); cursor: pointer; color: inherit; }
+  .pill.on { background: var(--pf-midnight); border-color: var(--pf-midnight); color: #fff; }
+  .typegroups { display: flex; flex-direction: column; gap: 8px; }
+  .typegroups.off { opacity: .45; pointer-events: none; }
+  .typegroups .g { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  .typegroups .g > b { font: 600 12px var(--font-ui); width: 70px; color: var(--pf-slate-500); }
+  .typegroups label { display: inline-flex; gap: 5px; align-items: center; font-size: 13px; background: var(--pf-cloud); border-radius: 8px; padding: 4px 8px; cursor: pointer; }
+  .paper { background: #fff; border: 1px solid var(--pf-slate-200); border-radius: 6px; box-shadow: 0 8px 30px rgba(15,23,42,.08); overflow: hidden; max-width: 1000px; margin: 0 auto; }
+  .paper .band { background: var(--pf-midnight); display: flex; align-items: center; padding: 14px 26px; border-bottom: 3px solid var(--pf-orange); }
+  .paper .band img { height: 26px; } .paper .band .ch { margin-left: auto; text-align: right; color: #fff; font: 600 16px var(--font-display); }
+  .paper .band .ch small { display: block; color: var(--pf-sky); font: 12px var(--font-ui); }
+  .paper .body { padding: 22px 26px 28px; }
+  .paper h1 { font: 700 26px var(--font-display); margin: 0; }
+  .paper .period { color: var(--pf-orange); font-weight: 600; font-size: 14px; margin: 4px 0; }
+  .paper .tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; margin: 14px 0; }
+  .paper .tiles div { background: var(--pf-cloud); padding: 10px 12px; } .paper .tiles b { display: block; font: 700 20px var(--font-display); }
+  .paper .tiles span { font-size: 12px; color: var(--pf-slate-500); }
+  .paper h3 { font: 600 16px var(--font-display); margin: 20px 0 6px; }
+  .paper table th { background: var(--pf-midnight); color: #fff; padding: 6px 8px; font-size: 10.5px; }
+  .paper table td { padding: 6px 8px; font-size: 13px; vertical-align: top; }
+  .paper table tr.flagged td:first-child { box-shadow: inset 3px 0 0 var(--pf-alert); }
+  .paper .lines div { border-bottom: 1px solid var(--pf-slate-300); height: 28px; }
+  #preview { margin-top: 20px; }
+  .rp-actions { display: flex; gap: 10px; align-items: center; justify-content: flex-end; margin-top: 18px; }
+  .auditlink { text-align: center; margin: 18px 0 4px; }
+  .auditlink button { background: none; border: 0; color: var(--pf-slate-500); font: 13px var(--font-ui); cursor: pointer; display: inline-flex; gap: 6px; align-items: center; }
+  .auditlink .icon { width: 14px; height: 14px; }
+  .audit { border: 2px solid var(--pf-midnight); }
+  .seal { font: 12px var(--font-mono); word-break: break-all; background: var(--pf-cloud); padding: 8px 10px; border-radius: 8px; }
+  .vpass { background: #F0FDF4; border: 1px solid #BBF7D0; color: #14532D; border-radius: 12px; padding: 12px 14px; }
+  .vfail { background: #FEF2F2; border: 1px solid #FECACA; color: #7F1D1D; border-radius: 12px; padding: 12px 14px; }
 </style>
 </head>
 <body>
@@ -92,6 +137,7 @@
   <nav>
     <button data-tab="live" class="on" type="button"><svg class="icon"><use href="/assets/icons.svg#tower"/></svg>Live</button>
     <button data-tab="setup" type="button"><svg class="icon"><use href="/assets/icons.svg#usb"/></svg>Set up devices</button>
+    <button data-tab="reports" type="button"><svg class="icon"><use href="/assets/icons.svg#report"/></svg>Reports</button>
     <button data-tab="settings" type="button"><svg class="icon"><use href="/assets/icons.svg#gear"/></svg>Settings</button>
     <a class="navlink" href="/station/desk" target="pfdesk" onclick="window.open(this.href, 'pfdesk', 'width=540,height=920'); return false;"><svg class="icon"><use href="/assets/icons.svg#pager"/></svg>Pager desk</a>
   </nav>
@@ -139,6 +185,14 @@
           <button class="btn" id="savePin" type="button">Change PIN</button></div>
         <p class="muted small">Teachers type this on their phones to start paging. Changing it signs every phone out.</p>
       </div>
+      <div class="card apin">
+        <h2>Admin PIN</h2>
+        <p class="muted small" id="adminState"></p>
+        <div class="srow"><input id="adminCur" type="password" inputmode="numeric" maxlength="12" placeholder="Current admin PIN" autocomplete="off">
+          <input id="adminNew" type="password" inputmode="numeric" maxlength="12" placeholder="New admin PIN, 6-12 digits" autocomplete="new-password">
+          <button class="btn" id="saveAdmin" type="button">Set admin PIN</button></div>
+        <p class="muted small">Opens the sealed audit log at the bottom of the Reports tab. Give it only to church leadership. It must differ from the staff PIN; there's no way to recover it if forgotten without editing config.json on this laptop.</p>
+      </div>
       <div class="card">
         <h2>Rooms</h2>
         <p class="muted small">One room per line, as teachers pick them on their phones.</p>
@@ -164,6 +218,55 @@
         <p class="muted small" id="freqNote"></p>
       </div>
       <div class="savebar"><span id="saveMsg" class="small"></span><button class="btn" id="saveAll" type="button">Save settings</button></div>
+    </div>
+
+    <!-- REPORTS -->
+    <div id="tab-reports" class="hidden">
+      <div class="card rp-church">
+        <label for="church">Church name</label>
+        <input id="church" maxlength="80" placeholder="Printed at the top of every report">
+        <span class="small" id="churchMsg" style="color:var(--pf-slate-400)"></span>
+      </div>
+      <div class="card">
+        <h2>Report</h2>
+        <div class="presets" id="presets"></div>
+        <div class="filters">
+          <label>Dates</label>
+          <div class="frow">
+            <button class="pill" data-q="today" type="button">Today</button>
+            <button class="pill" data-q="sunday" type="button">Last Sunday</button>
+            <button class="pill" data-q="week" type="button">Last 7 days</button>
+            <button class="pill" data-q="month" type="button">Last 30 days</button>
+            <span class="muted small" style="margin-left:8px">From</span><input type="date" id="dFrom">
+            <span class="muted small">to</span><input type="date" id="dTo">
+          </div>
+          <label>Child or family</label>
+          <div class="frow">
+            <input id="subject" list="subjects" placeholder="Any child or family" style="min-width:260px">
+            <datalist id="subjects"></datalist>
+            <span class="muted small">Pager</span><input id="pagerNo" inputmode="numeric" placeholder="#" style="width:80px">
+            <span class="muted small">Room</span><select id="room"><option value="">Any room</option></select>
+          </div>
+          <label>Event types</label>
+          <div><div class="typegroups off" id="types"></div>
+            <div class="muted small" id="typesHint" style="margin-top:6px">Choose <b>Event log</b> to pick event types. The other reports choose their own.</div></div>
+        </div>
+        <div class="rp-actions"><span class="small" id="rpMsg"></span>
+          <button class="btn" id="exportPdf" type="button"><svg class="icon"><use href="/assets/icons.svg#download"/></svg>Export PDF</button></div>
+      </div>
+      <div id="preview"></div>
+      <div class="auditlink"><button id="openAudit" type="button"><svg class="icon"><use href="/assets/icons.svg#lock"/></svg>Sealed audit log</button></div>
+      <div class="card audit hidden" id="audit">
+        <div style="display:flex;align-items:center;gap:10px"><h2 style="margin:0;flex:1">Sealed audit log</h2>
+          <button class="btn ghost" id="closeAudit" type="button">Close</button></div>
+        <div id="auditLock" style="margin-top:14px">
+          <p class="muted small">An append-only record of everything PageForce logged, with names kept. Each entry is chained to the one before it with a SHA-256 fingerprint, so any later change, removal or reordering can be detected. For handing to lawyers, insurers or investigators.</p>
+          <div class="srow" style="max-width:420px"><input id="adminPin" type="password" inputmode="numeric" maxlength="12" placeholder="Admin PIN" autocomplete="off">
+            <button class="btn" id="unlockAudit" type="button">Open</button></div>
+          <p class="small" id="auditMsg"></p>
+        </div>
+        <div id="auditBody" class="hidden"></div>
+      </div>
     </div>
 
     <!-- SETUP -->
@@ -221,6 +324,10 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   $('tab-live').classList.toggle('hidden', tab !== 'live');
   $('tab-setup').classList.toggle('hidden', tab !== 'setup');
   $('tab-settings').classList.toggle('hidden', tab !== 'settings');
+  $('tab-reports').classList.toggle('hidden', tab !== 'reports');
+  document.querySelector('main').classList.toggle('wide', tab === 'reports');
+  if (tab !== 'reports') lockAudit();
+  if (tab === 'reports') loadReports();
   if (tab === 'setup') { loadFirmware(); scan(false); }
   if (tab === 'settings') loadSettings();
 });
@@ -234,6 +341,8 @@ async function loadSettings() {
   const s = settings;
   $('pinState').textContent = s.pin_set ? 'A staff PIN is set.' : 'No staff PIN yet - teachers can\'t sign in until you set one.';
   $('pinWarn').classList.toggle('hidden', s.pin_set);
+  $('adminState').textContent = s.admin_pin_set ? 'An admin PIN is set.' : 'No admin PIN yet - the sealed audit log stays closed until you set one.';
+  $('adminCur').classList.toggle('hidden', !s.admin_pin_set);
   $('rooms').value = s.rooms.join('\n');
   renderDeskRooms();
   $('acts').innerHTML = Object.entries(s.actions).map(([k, a]) => `
@@ -257,6 +366,11 @@ function renderDeskRooms() {
 $('rooms').addEventListener('input', () => { settings.desk_rooms = [...$('deskRooms').querySelectorAll('input:checked')].map(i => i.value); renderDeskRooms(); });
 $('savePin').onclick = async () => {
   try { await api('/station/api/settings', { pin: $('pin').value }); $('pin').value = ''; $('saveMsg').innerHTML = '<span class="ok-text">PIN changed</span>'; loadSettings(); }
+  catch (e) { $('saveMsg').innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
+};
+$('saveAdmin').onclick = async () => {
+  try { await api('/station/api/settings', { admin_pin: $('adminNew').value, admin_pin_current: $('adminCur').value });
+        $('adminNew').value = $('adminCur').value = ''; $('saveMsg').innerHTML = '<span class="ok-text">Admin PIN set</span>'; loadSettings(); }
   catch (e) { $('saveMsg').innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
 };
 $('saveAll').onclick = async () => {
@@ -454,6 +568,142 @@ async function scan(force) {
   if (rescanQueued) { rescanQueued = false; $('devices').dataset.sig = ''; scan(true); }
 }
 $('rescan').onclick = () => { $('devices').dataset.sig = ''; scan(true); };
+
+// ------------------------------------------------------------------ reports
+
+let rmeta = null, report = 'service_summary', rpTimer = null, adminPin = '';
+const iso = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const daysAgo = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return d; };
+const FLAG = /No response|Not delivered|Emergency|Security emergency|Too many wrong|disconnected|Still out|Low battery/;
+
+async function loadReports() {
+  if (!rmeta) {
+    rmeta = await api('/station/api/reports');
+    $('church').value = rmeta.church_name || '';
+    $('presets').innerHTML = Object.entries(rmeta.presets).map(([k, p]) =>
+      `<button class="preset${k === report ? ' on' : ''}" data-r="${k}" type="button"><b>${esc(p.title)}</b><span>${esc(p.about)}</span></button>`).join('');
+    $('presets').querySelectorAll('.preset').forEach(b => b.onclick = () => {
+      report = b.dataset.r; $('presets').querySelectorAll('.preset').forEach(x => x.classList.toggle('on', x === b)); refreshReport(); });
+    const GN = { pages: 'Pages', security: 'Security', pagers: 'Pagers', system: 'System', access: 'Access' };
+    $('types').innerHTML = Object.entries(rmeta.groups).map(([g, ts]) => `<div class="g"><b>${GN[g] || g}</b>` +
+      ts.map(t => `<label><input type="checkbox" value="${t}">${esc(rmeta.types[t])}</label>`).join('') + '</div>').join('');
+    $('room').innerHTML = '<option value="">Any room</option>' + rmeta.rooms.map(r => `<option>${esc(r)}</option>`).join('');
+    setDates('today');
+  }
+  refreshReport();
+}
+function setDates(q) {
+  let a = new Date(), b = new Date();
+  if (q === 'sunday') { a = daysAgo((new Date().getDay()) || 0); b = a; }
+  if (q === 'week') a = daysAgo(6);
+  if (q === 'month') a = daysAgo(29);
+  $('dFrom').value = iso(a); $('dTo').value = iso(b);
+  document.querySelectorAll('[data-q]').forEach(x => x.classList.toggle('on', x.dataset.q === q));
+}
+document.querySelectorAll('[data-q]').forEach(b => b.onclick = () => { setDates(b.dataset.q); refreshReport(); });
+['dFrom', 'dTo'].forEach(id => $(id).onchange = () => { document.querySelectorAll('[data-q]').forEach(x => x.classList.remove('on')); refreshReport(); });
+['subject', 'pagerNo'].forEach(id => $(id).oninput = () => { clearTimeout(rpTimer); rpTimer = setTimeout(refreshReport, 400); });
+$('room').onchange = () => refreshReport();
+$('types').onchange = () => refreshReport();
+$('church').onchange = async () => {
+  try { await api('/station/api/reports/church', { church_name: $('church').value }); $('churchMsg').textContent = 'Saved'; refreshReport(); }
+  catch (e) { $('churchMsg').textContent = e.message; }
+};
+function reportBody() {
+  return { report, start: $('dFrom').value, end: $('dTo').value, subject: $('subject').value.trim(),
+           pager: $('pagerNo').value.trim(), room: $('room').value, church: $('church').value,
+           types: [...$('types').querySelectorAll('input:checked')].map(i => i.value) };
+}
+async function loadSubjects() {
+  try {
+    const s = await api(`/station/api/reports/subjects?start=${$('dFrom').value}&end=${$('dTo').value}`);
+    $('subjects').innerHTML = [...s.children, ...s.families].map(n => `<option value="${esc(n)}">`).join('');
+  } catch (e) {}
+}
+async function refreshReport() {
+  $('types').classList.toggle('off', !rmeta.presets[report].uses_types);
+  $('typesHint').classList.toggle('hidden', !!rmeta.presets[report].uses_types);
+  loadSubjects();
+  try { renderReport(await api('/station/api/reports/preview', reportBody())); $('rpMsg').textContent = ''; $('exportPdf').disabled = false; }
+  catch (e) { $('preview').innerHTML = `<div class="card empty">${esc(e.message)}</div>`; $('exportPdf').disabled = true; }
+}
+function renderReport(r) {
+  const tiles = r.summary.map(([k, v]) => `<div><b>${esc(v)}</b><span>${esc(k)}</span></div>`).join('');
+  const secs = r.sections.map(s => {
+    let inner;
+    if (!s.columns.length) inner = s.lines ? '<div class="lines">' + '<div></div>'.repeat(4) + '</div>' : '';
+    else if (!s.rows.length) inner = `<p class="muted small">${esc(s.empty)}</p>`;
+    else inner = `<table><thead><tr>${s.columns.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>` +
+      s.rows.map(row => `<tr class="${FLAG.test(row.join(' ')) ? 'flagged' : ''}">${row.map(v => `<td>${esc(v)}</td>`).join('')}</tr>`).join('') + '</tbody></table>';
+    return `<h3>${esc(s.title)}</h3>${s.note ? `<p class="muted small">${esc(s.note)}</p>` : ''}${inner}`;
+  }).join('');
+  $('preview').innerHTML = `<div class="paper"><div class="band"><img src="/assets/logo/pageforce-primary-dark.svg" alt="PageForce">
+    <div class="ch">${esc(r.church || r.title)}${r.church ? `<small>${esc(r.title)}</small>` : ''}</div></div>
+    <div class="body"><h1>${esc(r.title)}</h1><div class="period">${esc(r.period)}${r.subject ? ' · ' + esc(r.subject) : ''}</div>
+    <div class="muted small">${esc(r.about)}</div><div class="tiles">${tiles}</div>
+    ${(r.notes || []).map(n => `<p class="muted small">${esc(n)}</p>`).join('')}${secs}
+    ${r.signatures ? '<h3>Sign-off</h3><p class="muted small">Prepared by, role, signature and date lines are added to the PDF.</p>' : ''}</div></div>`;
+}
+async function download(path, body, msgEl) {
+  msgEl.textContent = 'Preparing…';
+  const r = await fetch(path, { method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body) });
+  if (!r.ok) { const d = await r.json().catch(() => ({})); throw new Error(d.error || 'Error ' + r.status); }
+  const name = (r.headers.get('Content-Disposition') || '').match(/filename="([^"]+)"/)?.[1] || 'PageForce report';
+  const url = URL.createObjectURL(await r.blob());
+  const a = Object.assign(document.createElement('a'), { href: url, download: name });
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 5000);
+  msgEl.innerHTML = `<span class="ok-text">Saved ${esc(name)} to Downloads</span>`;
+}
+$('exportPdf').onclick = async () => {
+  try { await download('/station/api/reports/pdf', reportBody(), $('rpMsg')); }
+  catch (e) { $('rpMsg').innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
+};
+
+// sealed audit log (admin PIN; kept in memory only while this tab is open)
+function lockAudit() { adminPin = ''; $('adminPin').value = ''; $('auditBody').classList.add('hidden'); $('auditBody').innerHTML = '';
+                       $('auditLock').classList.remove('hidden'); $('audit').classList.add('hidden'); $('auditMsg').textContent = ''; }
+$('openAudit').onclick = () => { $('audit').classList.remove('hidden'); $('adminPin').focus(); $('audit').scrollIntoView({ behavior: 'smooth' }); };
+$('closeAudit').onclick = lockAudit;
+$('adminPin').onkeydown = (e) => { if (e.key === 'Enter') $('unlockAudit').click(); };
+$('unlockAudit').onclick = async () => {
+  try {
+    const v = await api('/station/api/audit/status', { admin_pin: $('adminPin').value });
+    adminPin = $('adminPin').value; $('adminPin').value = '';
+    $('auditLock').classList.add('hidden'); $('auditBody').classList.remove('hidden');
+    renderAudit(v);
+  } catch (e) { $('auditMsg').innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
+};
+async function renderAudit(v) {
+  const when = (t) => t ? new Date(t * 1000).toLocaleString() : '-';
+  $('auditBody').innerHTML = `
+    <div class="${v.ok ? 'vpass' : 'vfail'}" style="margin-top:14px"><b>${v.ok ? 'Chain intact' : 'Chain broken'}</b> -
+      ${v.ok ? `all ${v.count} entries check out, from ${esc(when(v.first))} to ${esc(when(v.last))}.` : esc(v.problem) + `. The ${v.count} entries before that point check out.`}</div>
+    <h3 style="font:600 14px var(--font-display);margin:16px 0 6px">Seal</h3>
+    <div class="seal">${esc(v.head)}</div>
+    <p class="muted small">The SHA-256 of the latest entry. Writing it down, printing it or emailing it to leadership now and then fixes everything up to that point: if anything earlier is ever changed, the seal won't match.</p>
+    <div class="frow" style="margin-top:12px"><span class="muted small">Entries from</span><input type="date" id="aFrom" value="${$('dFrom').value}">
+      <span class="muted small">to</span><input type="date" id="aTo" value="${$('dTo').value}">
+      <button class="btn ghost" id="aShow" type="button">Show</button>
+      <span style="flex:1"></span><span class="small" id="aMsg"></span>
+      <button class="btn" id="aExport" type="button"><svg class="icon"><use href="/assets/icons.svg#download"/></svg>Export for investigators</button></div>
+    <p class="muted small">The export is a zip: a branded PDF of these dates, the complete log, a short checking script anyone can run, and file fingerprints.</p>
+    <div id="aRows" style="max-height:420px;overflow:auto;margin-top:8px"></div>`;
+  $('aShow').onclick = showAuditRows;
+  $('aExport').onclick = async () => {
+    try { await download('/station/api/audit/export', { admin_pin: adminPin, start: $('aFrom').value, end: $('aTo').value }, $('aMsg')); }
+    catch (e) { $('aMsg').innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
+  };
+  showAuditRows();
+}
+async function showAuditRows() {
+  try {
+    const d = await api('/station/api/audit/entries', { admin_pin: adminPin, start: $('aFrom').value, end: $('aTo').value });
+    $('aRows').innerHTML = !d.entries.length ? '<div class="empty">No entries in these dates</div>' :
+      `<table><thead><tr><th>#</th><th>Time</th><th>Event</th><th>What happened</th><th>Fingerprint</th></tr></thead><tbody>` +
+      d.entries.map(e => `<tr><td class="mono small">${e.seq}</td><td class="small">${esc(new Date(e.ts * 1000).toLocaleString())}</td><td class="small">${esc(e.label)}</td><td class="small">${esc(e.what)}</td><td class="mono small muted">${esc(e.hash.slice(0, 12))}</td></tr>`).join('') +
+      '</tbody></table>' + (d.total > d.entries.length ? `<p class="muted small">Showing the last ${d.entries.length} of ${d.total}; the export has all of them.</p>` : '');
+  } catch (e) { $('aRows').innerHTML = `<div class="bad-text">${esc(e.message)}</div>`; }
+}
 
 overview(); setInterval(overview, 3000);
 setInterval(() => scan(false), 4000);

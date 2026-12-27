@@ -1,6 +1,9 @@
 {
   "frequency_mhz": 917.5,
   "staff_pin": "change-me",
+  "admin_pin": "",
+  "church_name": "",
+  "name_retention_days": 90,
   "web_port": 8080,
   "rooms": [
     "Nursery",
