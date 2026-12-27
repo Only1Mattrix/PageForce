@@ -2,17 +2,17 @@
 """PageForce hub: sends FORCE pages through the hub modem, tracks delivery and
 acknowledgement, and serves the teacher paging page to phones.
 
-    python hub.py COM5                     console, phone web app and hub station
-    python hub.py --station-only           setup station only, no modem (flash devices)
-    python hub.py COM5 --no-web            console only
+    python hub.py                          find the hub radio, start everything
+    python hub.py COM5                     use that port for the hub radio
+    python hub.py --no-web                 console only
     python hub.py COM5 page 1 "Emma - Room 4 - Please come"
 
-The hub station opens in this PC's browser (http://localhost:8080/station):
-the teacher QR code, a live board, and USB flashing/setup for pagers,
-repeaters and modems.
-
-Settings (frequency, staff PIN, rooms, message actions) live in config.json; copy
-config.example.json to start.
+The hub radio (a Heltec with the hub modem firmware) is found on USB by
+itself, and reconnected if it's unplugged. The hub station opens in this
+PC's browser (http://localhost:8080/station): the teacher QR code, a live
+board, USB flashing/setup for pagers, repeaters and the hub radio, and
+Settings (staff PIN, rooms, page wording, barcode scanner), saved to
+config.json.
 
 Console commands:
     page <id> <text>       Page Parent
@@ -52,7 +52,10 @@ import serial  # pip install pyserial
 import desk
 import force_proto as fp
 
-HERE = pathlib.Path(__file__).resolve().parent
+import paths
+
+HERE = paths.HERE
+LOG_DIR = paths.LOGS
 
 # Timing (seconds). Generous enough for a frame to cross a few repeaters.
 RX_ACK_TIMEOUT = 2.0       # wait this long for ACK_RX before resending
@@ -110,7 +113,7 @@ def load_config(path: pathlib.Path) -> dict:
         with open(path, encoding="utf-8") as f:
             cfg.update(json.load(f))
     else:
-        print(f"(no {path.name} found - using defaults; copy config.example.json to customise)")
+        print(f"(no {path.name} yet - using defaults; set the staff PIN and rooms in the hub's Settings)")
     return cfg
 
 
@@ -200,6 +203,7 @@ class Modem:
         self._freq_reply = threading.Event()
         self._lock = threading.Lock()
         self._stop = False
+        self.alive = True              # False once the port fails (unplugged)
         self.board = None
         self.freq = None
         threading.Thread(target=self._reader, daemon=True).start()
@@ -209,8 +213,10 @@ class Modem:
         while not self._stop:
             try:
                 chunk = self.ser.read(256)
-            except serial.SerialException as e:
-                self.on_log(f"serial error: {e}")
+            except (serial.SerialException, OSError, TypeError, AttributeError) as e:
+                if not self._stop:
+                    self.on_log(f"radio: serial error ({e})")
+                self.alive = False
                 return
             buf += chunk
             while b"\n" in buf:
@@ -253,7 +259,11 @@ class Modem:
     def send(self, frame: bytes):
         with self._lock:
             self._txok.clear()
-            self.ser.write(f"TX {frame.hex().upper()}\n".encode())
+            try:
+                self.ser.write(f"TX {frame.hex().upper()}\n".encode())
+            except (serial.SerialException, OSError) as e:
+                self.alive = False
+                raise ValueError(f"The hub's radio isn't responding ({e})")
             self._txok.wait(1.0)
 
     def ping(self, timeout=3.0) -> bool:
@@ -272,7 +282,142 @@ class Modem:
 
     def close(self):
         self._stop = True
-        self.ser.close()
+        try:
+            self.ser.close()
+        except Exception:
+            pass
+
+
+class RadioLink:
+    """The hub's radio (the Heltec modem). Finds it on USB by itself, so nobody
+    has to know its COM port; reconnects when it's plugged back in; and lets go
+    of the port while the setup station reflashes it."""
+
+    RETRY_S = 3
+
+    def __init__(self, port: str | None, on_frame, on_log, on_connect):
+        self.fixed_port = port                 # None = find it automatically
+        self.on_frame, self.on_log, self.on_connect = on_frame, on_log, on_connect
+        self.m: Modem | None = None
+        self.port: str | None = None
+        self.info: dict | None = None          # its INFO line (board, fw, mac, freq)
+        self.paused = False
+        self.station = None                    # set by the station, to skip ports it's flashing
+        self._not_modem: dict[str, int] = {}   # port -> pid, known not to be a modem
+        self._warned = False
+        self._lock = threading.Lock()
+        threading.Thread(target=self._run, daemon=True).start()
+
+    # what the rest of the hub reads
+    @property
+    def connected(self) -> bool:
+        return self.m is not None and self.m.alive and not self.paused
+
+    @property
+    def ser(self):
+        return self.m.ser if self.m else None
+
+    @property
+    def board(self):
+        return self.m.board if self.m else None
+
+    @property
+    def freq(self):
+        return self.m.freq if self.m else None
+
+    def state(self) -> dict:
+        return {"connected": self.connected, "paused": self.paused, "port": self.port,
+                "board": self.board, "freq": self.freq,
+                "fw": (self.info or {}).get("fw"), "mac": (self.info or {}).get("mac")}
+
+    def send(self, frame: bytes):
+        m = self.m
+        if self.paused:
+            raise ValueError("The hub's radio is being updated - try again in a minute")
+        if not m or not m.alive:
+            raise ValueError("The hub's radio isn't connected - check the Heltec's USB cable")
+        m.send(frame)
+
+    def ping(self, timeout=3.0) -> bool:
+        return bool(self.m and self.m.ping(timeout))
+
+    def set_freq(self, mhz: float) -> bool:
+        return bool(self.m and self.m.set_freq(mhz))
+
+    # the setup station pauses the link to reflash the modem
+    def pause(self):
+        with self._lock:
+            self.paused = True
+            if self.m:
+                self.m.close()
+                self.m = None
+        self.on_log("radio: paused while the hub modem is set up")
+
+    def resume(self):
+        self.paused = False
+        self._not_modem.clear()
+        self.on_log("radio: looking for the hub modem again")
+
+    def close(self):
+        self.paused = True
+        if self.m:
+            self.m.close()
+
+    # ---------------------------------------------------------------- background
+    def _run(self):
+        while True:
+            try:
+                self._step()
+            except Exception as e:             # never let the link thread die
+                self.on_log(f"radio: {e}")
+            time.sleep(self.RETRY_S if not self.connected else 1)
+
+    def _step(self):
+        if self.paused or self.connected:
+            return
+        if self.m:                             # it was connected and the port failed
+            self.on_log(f"radio: lost the hub modem on {self.port} - is it unplugged?")
+            self.m.close()
+            self.m = None
+            self._warned = False
+        port, info = self._find()
+        if not port:
+            if not self._warned:
+                self.on_log("radio: no hub modem found - plug in the Heltec with the hub modem firmware")
+                self._warned = True
+            return
+        with self._lock:
+            if self.paused:
+                return
+            m = Modem(port, self.on_frame, self.on_log)
+            if not m.ping():
+                m.close()
+                self.on_log(f"radio: {port} didn't answer PING")
+                return
+            self.m, self.port, self.info, self._warned = m, port, info, False
+        self.on_log(f"radio: connected to the hub modem on {port} ({m.board})")
+        self.on_connect()
+
+    def _find(self) -> tuple[str | None, dict | None]:
+        import station as st
+        busy = set(getattr(self.station, "busy_ports", set()) or set())
+        if self.fixed_port:
+            return self.fixed_port, None
+        present = {}
+        for p in st.espressif_ports(exclude=busy):
+            present[p.device] = p.pid
+            if self._not_modem.get(p.device) == p.pid:
+                continue                       # already asked: a pager or repeater
+            try:
+                info = st.identify(p.device, wait=1.5)
+            except Exception:
+                continue                       # busy (the station may be asking it): next round
+            if info and info.get("role") == "modem":
+                return p.device, info
+            self._not_modem[p.device] = p.pid
+        for gone in set(self._not_modem) - set(present):
+            self._not_modem.pop(gone)          # unplugged: ask again if it comes back
+        return None, None
 
 
 class NullModem:
@@ -299,7 +444,8 @@ class NullModem:
 
 
 class Hub:
-    def __init__(self, port: str, config: dict, modem_cls=Modem):
+    def __init__(self, port: str | None, config: dict, modem_cls=None):
+        self.logbuf: collections.deque = collections.deque(maxlen=400)   # recent log, for the station
         self.cfg = config
         self.seq = 0
         self.msg_id = int(time.time()) & 0xFFFF
@@ -313,11 +459,22 @@ class Hub:
         self._repair_at: dict[int, float] = {}        # last ASSIGN/CLEAR repair per pager
         self.raw = False
         self.lock = threading.RLock()
-        self.modem = modem_cls(port, self._on_frame, self._log)
-        if not self.modem.ping():
-            self._log("no PONG from the modem - is the modem firmware flashed?")
-        self._sync_frequency()
+        if modem_cls is None:
+            # the real radio: found and reconnected automatically
+            self.modem = RadioLink(port, self._on_frame, self._log, self._sync_frequency)
+        else:
+            self.modem = modem_cls(port, self._on_frame, self._log)
+            if not self.modem.ping():
+                self._log("no PONG from the modem - is the modem firmware flashed?")
+            self._sync_frequency()
         threading.Thread(target=self._scheduler, daemon=True).start()
+
+    def radio_state(self) -> dict:
+        m = self.modem
+        if hasattr(m, "state"):
+            return m.state()
+        return {"connected": not isinstance(m, NullModem), "paused": False, "port": None,
+                "board": getattr(m, "board", None), "freq": getattr(m, "freq", None)}
 
     def _sync_frequency(self):
         if isinstance(self.modem, NullModem):
@@ -334,7 +491,19 @@ class Hub:
     # ---------------------------------------------------------------- output
 
     def _log(self, msg: str):
-        print(f"\r[{ts()}] {msg}")
+        line = f"[{ts()}] {msg}"
+        self.logbuf.append((time.time(), msg))
+        if sys.stdout:                        # no console when run as the windowed app
+            try:
+                print("\r" + line, flush=True)
+            except (OSError, ValueError):
+                pass
+        try:                                  # one file per day, for troubleshooting
+            LOG_DIR.mkdir(exist_ok=True)
+            with open(LOG_DIR / f"hub-{time.strftime('%Y-%m-%d')}.log", "a", encoding="utf-8") as f:
+                f.write(time.strftime("%Y-%m-%d ") + line + "\n")
+        except OSError:
+            pass
 
     # ---------------------------------------------------------------- tx
 
@@ -350,8 +519,11 @@ class Hub:
 
     def _need_modem(self):
         if isinstance(self.modem, NullModem):
-            raise ValueError("station-only mode: no hub modem. Restart with the modem's "
-                             "port to send to pagers, e.g.  py hub.py COM10")
+            raise ValueError("station-only mode: no hub modem. Restart the hub normally to page")
+        if not getattr(self.modem, "connected", True):
+            if getattr(self.modem, "paused", False):
+                raise ValueError("The hub's radio is being updated - try again in a minute")
+            raise ValueError("The hub's radio isn't connected - check the Heltec's USB cable")
 
     def page(self, pager: int, text: str, kind=fp.KIND_PAGE, *,
              room: str = "", child: str = "", sender: str = "console") -> OpenPage:
@@ -848,20 +1020,18 @@ def run_console(hub: Hub):
 
 def main():
     ap = argparse.ArgumentParser(description="PageForce hub (FORCE protocol)")
-    ap.add_argument("port", nargs="?", help="hub modem serial port, e.g. COM5 or /dev/ttyACM0")
+    ap.add_argument("port", nargs="?", help="hub modem serial port (optional: found automatically)")
     ap.add_argument("command", nargs="*", help='one-shot: page <id> "<text>"')
-    ap.add_argument("--config", default=str(HERE / "config.json"))
+    ap.add_argument("--config", default=str(paths.DATA / "config.json"))
     ap.add_argument("--no-web", action="store_true", help="don't start the phone web app")
     ap.add_argument("--raw", action="store_true", help="print every frame")
-    ap.add_argument("--station-only", action="store_true",
-                    help="run the setup station without a modem (to flash devices, including the modem)")
+    ap.add_argument("--station-only", action="store_true", help=argparse.SUPPRESS)  # old; no longer needed
     ap.add_argument("--no-browser", action="store_true", help="don't open the hub station page")
     a = ap.parse_args()
-    if not a.port and not a.station_only:
-        ap.error("give the modem's port (e.g. COM5), or use --station-only")
 
     cfg = load_config(pathlib.Path(a.config))
-    hub = Hub(a.port, cfg, modem_cls=NullModem if a.station_only else Modem)
+    cfg["_path"] = a.config                  # Settings saves back here
+    hub = Hub(a.port, cfg, modem_cls=NullModem if a.station_only else None)
     hub.raw = a.raw
     try:
         if a.command:

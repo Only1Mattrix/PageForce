@@ -21,7 +21,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import force_proto as fp
 
-HERE = pathlib.Path(__file__).resolve().parent
+import paths
+
+HERE = paths.HERE
 INDEX = HERE / "web" / "index.html"
 STATION = HERE / "web" / "station.html"
 ASSETS = HERE / "web" / "assets"
@@ -64,6 +66,21 @@ def print_terminal_qr(text: str):
         pass
 
 
+UNSET_PINS = ("", "1234", "change-me")
+
+
+def pin_is_set(cfg: dict) -> bool:
+    return str(cfg.get("staff_pin", "")) not in UNSET_PINS
+
+
+def save_config(cfg: dict, path: pathlib.Path):
+    """Write config.json atomically (keys starting with _ are runtime-only)."""
+    data = {k: v for k, v in cfg.items() if not k.startswith("_")}
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2) + "\n", "utf-8")
+    tmp.replace(path)
+
+
 class WebApp:
     def __init__(self, hub, cfg: dict, station=None):
         self.hub = hub
@@ -84,12 +101,87 @@ class WebApp:
             self.bad_pins[ip] = fails
             if len(fails) >= MAX_BAD_PINS:
                 return None
+            if not pin_is_set(self.cfg):
+                return None                    # no logins until a PIN is set in Settings
             if not secrets.compare_digest(str(pin), str(self.cfg["staff_pin"])):
                 fails.append(now)
                 return None
             token = secrets.token_urlsafe(24)
             self.sessions[token] = now + SESSION_HOURS * 3600
             return token
+
+    # ---------------------------------------------------------------- settings
+
+    def settings(self) -> dict:
+        import hub as hub_mod
+        from serial.tools import list_ports
+        acts = hub_mod.actions(self.cfg)
+        return {
+            "pin_set": pin_is_set(self.cfg),
+            "rooms": self.cfg.get("rooms", []),
+            "desk_rooms": self.cfg.get("desk_rooms", []),
+            "actions": {k: {"label": a.get("label", ""), "text": a.get("text", ""),
+                            "choices": a.get("choices", [])} for k, a in acts.items()},
+            "scanner_port": self.cfg.get("scanner_port", ""),
+            "frequency_mhz": self.cfg.get("frequency_mhz"),
+            "web_port": self.cfg.get("web_port", 8080),
+            # other COM ports (a barcode scanner isn't an Espressif board)
+            "serial_ports": [{"port": p.device, "description": p.description or ""}
+                             for p in list_ports.comports() if p.vid != 0x303A],
+        }
+
+    def save_settings(self, body: dict) -> dict:
+        """Settings from the hub station. Applied at once, and saved to config.json."""
+        cfg = self.cfg
+        new = {}
+        if "pin" in body and str(body["pin"]).strip():
+            pin = str(body["pin"]).strip()
+            if not pin.isdigit() or not 4 <= len(pin) <= 8:
+                raise ValueError("The staff PIN must be 4 to 8 digits")
+            if pin in UNSET_PINS:
+                raise ValueError("Pick a PIN that isn't 1234")
+            new["staff_pin"] = pin
+        if "rooms" in body:
+            rooms = []
+            for r in body["rooms"]:
+                r = self.clean(r, 24)
+                if r and r not in rooms:
+                    rooms.append(r)
+            if not rooms:
+                raise ValueError("Add at least one room")
+            new["rooms"] = rooms
+        rooms = new.get("rooms", cfg.get("rooms", []))
+        if "desk_rooms" in body:
+            new["desk_rooms"] = [r for r in body["desk_rooms"] if r in rooms]
+        if "actions" in body:
+            import hub as hub_mod
+            acts = {k: dict(v) for k, v in hub_mod.actions(cfg).items()}
+            for kind, a in (body["actions"] or {}).items():
+                if kind not in acts:
+                    continue
+                label = self.clean(a.get("label", ""), 24)
+                text = self.clean(a.get("text", ""), 48)
+                if not label or (not text and kind != "general"):   # General's message is the teacher's pick
+                    raise ValueError(f"Each page type needs a button name and a message ({acts[kind]['label']})")
+                acts[kind].update(label=label, text=text if kind != "general" else acts[kind].get("text", ""))
+                if kind == "general" and "choices" in a:
+                    acts[kind]["choices"] = [c for c in (self.clean(c, 48) for c in a["choices"]) if c][:12]
+            new["actions"] = acts
+        if "scanner_port" in body:
+            new["scanner_port"] = self.clean(body["scanner_port"], 32)
+        restart = "scanner_port" in new and new["scanner_port"] != cfg.get("scanner_port", "")
+        cfg.update(new)
+        cfg.pop("messages", None)              # old-style list, replaced by actions
+        path = cfg.get("_path")
+        if path:
+            save_config(cfg, pathlib.Path(path))
+        if "staff_pin" in new:
+            with self.lock:
+                self.sessions.clear()          # a new PIN signs everyone out
+            self.hub._log("staff PIN changed in Settings; teachers sign in again")
+        else:
+            self.hub._log("settings saved")
+        return {"ok": True, "restart_needed": restart, **self.settings()}
 
     def locked_out(self, ip: str) -> bool:
         now = time.time()
@@ -269,7 +361,9 @@ def make_handler(app: WebApp):
                 if self._authed():
                     from urllib.parse import parse_qs, urlparse
                     room = parse_qs(urlparse(self.path).query).get("room", [None])[0]
-                    self._json(HTTPStatus.OK, {"now": time.time(),
+                    radio = app.hub.radio_state()
+                    self._json(HTTPStatus.OK, {"now": time.time(), "radio_ok": bool(radio["connected"]),
+                                               "radio_paused": bool(radio.get("paused")),
                                                "pages": app.hub.snapshot_pages(room or None)})
             elif path == "/api/roster":
                 # Children in the teacher's room with their pager, from the pager desk
@@ -302,19 +396,21 @@ def make_handler(app: WebApp):
                 return self._file(DESK)
             if path == "/station/api/desk":
                 return self._json(HTTPStatus.OK, app.desk.state())
+            if path == "/station/api/settings":
+                return self._json(HTTPStatus.OK, app.settings())
+            if path == "/station/api/log":
+                return self._json(HTTPStatus.OK, {"log": [{"t": t, "msg": m} for t, m in list(app.hub.logbuf)[-200:]]})
             if path == "/station/api/overview":
                 url = teacher_url(app.cfg)
-                modem = app.hub.modem
                 with app.hub.lock:
                     nodes = [{"name": fp.node_name(a), "addr": a, **s}
                              for a, s in sorted(app.hub.status.items())]
                 return self._json(HTTPStatus.OK, {
                     "now": time.time(), "teacher_url": url, "qr_svg": qr_svg(url),
-                    "modem": {"board": getattr(modem, "board", None), "freq": getattr(modem, "freq", None),
-                              "port": getattr(getattr(modem, "ser", None), "port", None)},
+                    "modem": app.hub.radio_state(),
                     "frequency_mhz": app.cfg.get("frequency_mhz"),
                     "pages": app.hub.snapshot_pages(limit=40), "nodes": nodes,
-                    "rooms": app.cfg.get("rooms", []),
+                    "rooms": app.cfg.get("rooms", []), "pin_set": pin_is_set(app.cfg),
                 })
             if st is None:
                 return self._json(HTTPStatus.SERVICE_UNAVAILABLE, {"error": "Setup station unavailable"})
@@ -341,6 +437,11 @@ def make_handler(app: WebApp):
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
         def _station_post(self, path: str, body: dict):
+            if path == "/station/api/settings":
+                try:
+                    return self._json(HTTPStatus.OK, app.save_settings(body))
+                except ValueError as e:
+                    return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
             if path.startswith("/station/api/desk/"):
                 return self._desk_post(path[len("/station/api/desk/"):], body)
             import station as station_mod
@@ -397,6 +498,9 @@ def make_handler(app: WebApp):
                                       {"error": "Too many wrong PINs - wait a minute"})
                 token = app.login(self.ip, str(body.get("pin", "")))
                 if not token:
+                    if not pin_is_set(app.cfg):
+                        return self._json(HTTPStatus.UNAUTHORIZED,
+                                          {"error": "Paging isn't set up yet - set a staff PIN on the hub laptop"})
                     return self._json(HTTPStatus.UNAUTHORIZED, {"error": "Wrong PIN"})
                 cookie = (f"pf_session={token}; HttpOnly; SameSite=Strict; Path=/; "
                           f"Max-Age={SESSION_HOURS * 3600}")
@@ -466,7 +570,7 @@ def lan_addresses() -> list[str]:
 
 def start(hub, cfg: dict, host: str = "0.0.0.0", station=None, open_browser: bool = True) -> ThreadingHTTPServer:
     if str(cfg.get("staff_pin", "")) in ("", "1234", "change-me"):
-        hub._log("WARNING: staff_pin is the default - set your own in config.json")
+        hub._log("No staff PIN set yet - teachers can't sign in until you set one in the hub's Settings")
     app = WebApp(hub, cfg, station)
     port = int(cfg.get("web_port", 8080))
     srv = ThreadingHTTPServer((host, port), make_handler(app))

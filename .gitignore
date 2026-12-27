@@ -13,3 +13,5 @@ hub/firmware/
 hub/assignments.json
 hub/assignments.tmp
 scripts/pf_bitmaps_preview.png
+hub/logs/
+hub/config.tmp

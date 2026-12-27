@@ -14,6 +14,22 @@
            border-top: 5px solid var(--pf-orange); }
   header .lockup { height: 40px; width: auto; display: block; margin-left: -8px; }
   header .tag { font: 600 12px var(--font-ui); letter-spacing: .1em; text-transform: uppercase; color: var(--pf-slate-400); margin-left: -8px; }
+  #tab-settings textarea, #tab-settings input, #tab-settings select { width: 100%; font: 15px var(--font-ui); padding: 9px 11px;
+      border: 1px solid var(--pf-slate-300); border-radius: 10px; background: #fff; color: var(--pf-midnight); }
+  #tab-settings h3 { font: 600 14px var(--font-display); margin: 16px 0 8px; }
+  .srow { display: flex; gap: 10px; } .srow input { flex: 1; }
+  .checks { display: flex; flex-wrap: wrap; gap: 8px 16px; }
+  .checks label { display: flex; gap: 6px; align-items: center; font-size: 15px; }
+  .checks input { width: auto !important; }
+  .actrow { display: grid; grid-template-columns: 26px 180px 1fr; gap: 10px; align-items: center; margin-bottom: 8px; }
+  .actrow .icon { width: 20px; height: 20px; }
+  .savebar { position: sticky; bottom: 0; display: flex; justify-content: flex-end; align-items: center; gap: 14px; padding: 12px 0;
+             background: linear-gradient(transparent, var(--pf-cloud) 30%); }
+  .pinwarn { background: #FFF7ED; border: 1px solid #FED7AA; color: #7C2D12; border-radius: 14px; padding: 14px 16px; margin-bottom: 16px; }
+  .radiobanner, .pinwarn { grid-column: 1 / -1; }
+  .radiobanner { display: flex; gap: 12px; align-items: flex-start; background: #FEF2F2; border: 1px solid #FECACA; color: #7F1D1D;
+                 border-radius: 14px; padding: 14px 16px; margin-bottom: 16px; font-size: 15px; }
+  .radiobanner .icon { width: 22px; height: 22px; flex: none; color: var(--pf-alert); }
   header .modem { margin-left: auto; font-size: 13px; color: var(--pf-slate-300); display: flex; align-items: center; gap: 8px; }
   header .modem .mono { color: #fff; }
   .dot { width: 9px; height: 9px; border-radius: 50%; display: inline-block; }
@@ -76,12 +92,15 @@
   <nav>
     <button data-tab="live" class="on" type="button"><svg class="icon"><use href="/assets/icons.svg#tower"/></svg>Live</button>
     <button data-tab="setup" type="button"><svg class="icon"><use href="/assets/icons.svg#usb"/></svg>Set up devices</button>
+    <button data-tab="settings" type="button"><svg class="icon"><use href="/assets/icons.svg#gear"/></svg>Settings</button>
     <a class="navlink" href="/station/desk" target="pfdesk" onclick="window.open(this.href, 'pfdesk', 'width=540,height=920'); return false;"><svg class="icon"><use href="/assets/icons.svg#pager"/></svg>Pager desk</a>
   </nav>
   <div class="modem" id="modem"></div>
 </header>
 
 <main>
+  <div class="radiobanner hidden" id="radioBanner"></div>
+  <div class="pinwarn hidden" id="pinWarn"><b>Teachers can't sign in yet.</b> Set a staff PIN on the <b>Settings</b> tab.</div>
   <aside>
     <div class="card qr">
       <h2>Teachers</h2>
@@ -109,6 +128,42 @@
         <table><thead><tr><th>Device</th><th>Last check-in</th><th>Battery</th><th>Signal</th><th>Path</th><th>Relayed</th></tr></thead>
           <tbody id="nodes"></tbody></table>
       </div>
+    </div>
+
+    <!-- SETTINGS -->
+    <div id="tab-settings" class="hidden">
+      <div class="card">
+        <h2>Staff PIN</h2>
+        <p class="muted small" id="pinState"></p>
+        <div class="srow"><input id="pin" type="password" inputmode="numeric" maxlength="8" placeholder="New PIN, 4-8 digits" autocomplete="new-password">
+          <button class="btn" id="savePin" type="button">Change PIN</button></div>
+        <p class="muted small">Teachers type this on their phones to start paging. Changing it signs every phone out.</p>
+      </div>
+      <div class="card">
+        <h2>Rooms</h2>
+        <p class="muted small">One room per line, as teachers pick them on their phones.</p>
+        <textarea id="rooms" rows="7"></textarea>
+        <h3>Rooms that get pagers at the pager desk</h3>
+        <div id="deskRooms" class="checks"></div>
+      </div>
+      <div class="card">
+        <h2>Page wording</h2>
+        <p class="muted small">The button name teachers see, and the message the pager shows after the room and child.</p>
+        <div id="acts"></div>
+        <h3>General Message choices</h3>
+        <p class="muted small">One per line. Teachers can also type their own.</p>
+        <textarea id="choices" rows="5"></textarea>
+      </div>
+      <div class="card">
+        <h2>Barcode scanner</h2>
+        <p class="muted small">Optional: a scanner in USB/Bluetooth serial (COM port) mode for the pager desk. Takes effect after the hub restarts.</p>
+        <select id="scanner"></select>
+      </div>
+      <div class="card">
+        <h2>Radio</h2>
+        <p class="muted small" id="freqNote"></p>
+      </div>
+      <div class="savebar"><span id="saveMsg" class="small"></span><button class="btn" id="saveAll" type="button">Save settings</button></div>
     </div>
 
     <!-- SETUP -->
@@ -165,8 +220,60 @@ document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
   document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
   $('tab-live').classList.toggle('hidden', tab !== 'live');
   $('tab-setup').classList.toggle('hidden', tab !== 'setup');
+  $('tab-settings').classList.toggle('hidden', tab !== 'settings');
   if (tab === 'setup') { loadFirmware(); scan(false); }
+  if (tab === 'settings') loadSettings();
 });
+
+// ------------------------------------------------------------------ settings
+
+const ACT_ICON = { page: 'chat', emergency: 'alert', clothes: 'shirt', general: 'info', security: 'shield', security_emergency: 'shield' };
+let settings = null;
+async function loadSettings() {
+  settings = await api('/station/api/settings');
+  const s = settings;
+  $('pinState').textContent = s.pin_set ? 'A staff PIN is set.' : 'No staff PIN yet - teachers can\'t sign in until you set one.';
+  $('pinWarn').classList.toggle('hidden', s.pin_set);
+  $('rooms').value = s.rooms.join('\n');
+  renderDeskRooms();
+  $('acts').innerHTML = Object.entries(s.actions).map(([k, a]) => `
+    <div class="actrow" data-kind="${k}">${ICON(ACT_ICON[k] || 'info')}
+      <input class="alabel" maxlength="24" value="${esc(a.label)}" aria-label="Button name">
+      ${k === 'general' ? '<span class="muted small">The teacher picks or types the message (choices below)</span>'
+        : `<input class="atext" maxlength="48" value="${esc(a.text)}" aria-label="Pager message">`}</div>`).join('');
+  $('choices').value = (s.actions.general?.choices || []).join('\n');
+  $('scanner').innerHTML = '<option value="">No scanner</option>' + s.serial_ports.map(p =>
+    `<option value="${esc(p.port)}">${esc(p.port)}${p.description ? ' - ' + esc(p.description) : ''}</option>`).join('') +
+    (s.scanner_port && !s.serial_ports.some(p => p.port === s.scanner_port) ? `<option value="${esc(s.scanner_port)}">${esc(s.scanner_port)} (not plugged in)</option>` : '');
+  $('scanner').value = s.scanner_port || '';
+  $('freqNote').innerHTML = `FORCE frequency <b class="mono">${(+s.frequency_mhz).toFixed(3)} MHz</b>. Every pager, repeater and the hub radio must match, so it's changed only when setting devices up, not here.`;
+}
+function renderDeskRooms() {
+  const rooms = $('rooms').value.split('\n').map(r => r.trim()).filter(Boolean);
+  const on = new Set(settings.desk_rooms.length ? settings.desk_rooms : []);
+  $('deskRooms').innerHTML = rooms.map(r => `<label><input type="checkbox" value="${esc(r)}" ${on.has(r) ? 'checked' : ''}>${esc(r)}</label>`).join('')
+    + '<div class="muted small" style="width:100%">None ticked means every room.</div>';
+}
+$('rooms').addEventListener('input', () => { settings.desk_rooms = [...$('deskRooms').querySelectorAll('input:checked')].map(i => i.value); renderDeskRooms(); });
+$('savePin').onclick = async () => {
+  try { await api('/station/api/settings', { pin: $('pin').value }); $('pin').value = ''; $('saveMsg').innerHTML = '<span class="ok-text">PIN changed</span>'; loadSettings(); }
+  catch (e) { $('saveMsg').innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
+};
+$('saveAll').onclick = async () => {
+  const actions = {};
+  $('acts').querySelectorAll('.actrow').forEach(r => actions[r.dataset.kind] = { label: r.querySelector('.alabel').value, text: r.querySelector('.atext')?.value || '' });
+  if (actions.general) actions.general.choices = $('choices').value.split('\n');
+  const body = {
+    rooms: $('rooms').value.split('\n'),
+    desk_rooms: [...$('deskRooms').querySelectorAll('input:checked')].map(i => i.value),
+    actions, scanner_port: $('scanner').value,
+  };
+  try {
+    const r = await api('/station/api/settings', body);
+    $('saveMsg').innerHTML = '<span class="ok-text">Saved</span>' + (r.restart_needed ? ' <span class="muted">- restart PageForce for the scanner change</span>' : '');
+    settings = r;
+  } catch (e) { $('saveMsg').innerHTML = `<span class="bad-text">${esc(e.message)}</span>`; }
+};
 
 // ------------------------------------------------------------------ live
 
@@ -176,9 +283,15 @@ async function overview() {
   $('qr').innerHTML = d.qr_svg || '<div class="muted small">Install segno for a QR code:<br><code>pip install segno</code></div>';
   $('url').textContent = d.teacher_url;
   const m = d.modem;
-  $('modem').innerHTML = m.board
-    ? `<span class="dot" style="background:var(--pf-success)"></span>Hub modem <span class="mono">${esc(m.board)}</span> on <span class="mono">${esc(m.port)}</span>`
-    : `<span class="dot" style="background:var(--pf-orange)"></span>No modem: setup station only`;
+  $('modem').innerHTML = m.connected
+    ? `<span class="dot" style="background:var(--pf-success)"></span>Radio connected <span class="mono">${esc(m.port || '')}</span>`
+    : m.paused ? `<span class="dot" style="background:var(--pf-orange)"></span>Radio being updated`
+    : `<span class="dot" style="background:var(--pf-alert)"></span>Radio not connected`;
+  $('radioBanner').classList.toggle('hidden', !!m.connected);
+  $('pinWarn').classList.toggle('hidden', d.pin_set !== false);
+  $('radioBanner').innerHTML = m.paused
+    ? `${ICON('clock')}<div><b>The hub's radio is being updated.</b> Pages can't be sent until it finishes, in about a minute.</div>`
+    : `${ICON('alert')}<div><b>The hub's radio isn't connected, so pages can't be sent.</b> Plug the Heltec hub radio into this laptop. PageForce finds it by itself within a few seconds.</div>`;
   $('netinfo').innerHTML = `<div class="kv"><span class="muted">Frequency</span><b class="mono">${(d.frequency_mhz || 0).toFixed(3)} MHz</b>
     <span class="muted">Modem</span><b class="mono">${m.freq ? m.freq.toFixed(3) + ' MHz' : '-'}</b>
     <span class="muted">Rooms</span><span>${esc(d.rooms.join(', '))}</span></div>`;
@@ -242,7 +355,12 @@ function deviceCard(d) {
   const done = d.info && doneByMac[d.info.mac], fail = failByPort[d.port];
   if (done && Date.now() - done.at < 15 * 60 * 1000) showResult(el, 'ok', done.text);
   else if (fail && Date.now() - fail.at < 15 * 60 * 1000) showResult(el, 'bad', fail.text);
-  const role = d.suggested_role || 'pager';
+  const role = d.hub_radio ? 'modem' : (d.suggested_role || 'pager');
+  if (d.hub_radio) {
+    const n = document.createElement('div'); n.className = 'muted small'; n.style.marginTop = '6px';
+    n.textContent = "This is the hub's radio. While it's being updated (about a minute), pages can't be sent.";
+    el.appendChild(n);
+  }
   const form = document.createElement('form');
   form.innerHTML = `
     <div><label>Role</label><select name="role">
@@ -254,6 +372,7 @@ function deviceCard(d) {
   el.appendChild(form);
   const sel = form.role, envSel = form.env, idIn = form.id;
   sel.value = role;
+  if (d.hub_radio) sel.disabled = true;
   const fill = async (keepId) => {
     const r = sel.value, list = envsFor(r);
     envSel.innerHTML = list.length ? list.map(f => `<option value="${esc(f.env)}">${esc(f.env)} (v${f.fw_version})</option>`).join('') : '<option value="">none built</option>';

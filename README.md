@@ -24,6 +24,7 @@ the parent presses a button to acknowledge. PageForce is the product; the
 | `hub/hub.py` | The hub: console, delivery tracking, starts the web app and station |
 | `hub/web.py`, `hub/web/` | Teacher phone app, hub station page, classroom sign |
 | `hub/station.py` | Setup station: firmware store, USB flasher, device registry |
+| `hub/paths.py` | Where settings, devices, assignments and logs live (source folder, or ProgramData for the installed app) |
 | `hub/desk.py`, `hub/web/desk.html` | Pager desk: which pager is with which family; webcam/scanner/typed pager scans |
 | `hub/web/assets/` | Brand assets: vector logos, app icons, fonts, icons, design tokens (`pageforce.css`) |
 | `hub/config.example.json` | Frequency, staff PIN, rooms, page actions; copy to `config.json` |
@@ -44,42 +45,43 @@ mark in the bottom bar). It builds every role (pager, repeater, modem) and
 copies each one into `hub\firmware\`, the hub's firmware store. The first
 build downloads the ESP32 toolchain and takes several minutes.
 
-### 3. Configure the hub
-Copy `hub\config.example.json` to `hub\config.json` and edit it:
-- `staff_pin`: the PIN teachers type on their phones. **Change it**; parents
-  are on the same Wi-Fi.
-- `rooms`: the classrooms teachers pick from.
-- `desk_rooms`: the rooms whose families get pagers at the pager desk
-  (empty means all rooms).
-- `scanner_port` (optional): a barcode scanner's COM port, e.g. `"COM7"`. See
-  [Pager desk](#pager-desk).
-- `actions`: the wording the pager shows for each page type, and the General
-  Message choices.
-- `frequency_mhz`: leave at 917.5 unless you have interference (see below).
-- `public_url` (optional): the address for the QR code, if the hub PC's
-  automatic address isn't the right one.
-
-### 4. Flash the hub modem
-The modem is a Heltec V4 plugged into the hub PC. With it plugged in (antenna
-on), start the station without a modem:
+### 3. Run the hub
 
 ```
 cd hub
-python hub.py --station-only
+py hub.py
 ```
 
-The **hub station** opens in this PC's browser. Go to **Set up devices**,
-pick role **Hub modem** on the V4's card and click **Flash & set up**. When it
-says Ready, close the hub (Ctrl+C).
+No COM port is needed: the hub finds its radio (a Heltec V4 with the hub
+modem firmware) on USB by itself, and reconnects if it's unplugged. The hub
+station opens in this PC's browser. If the radio isn't connected, a red banner
+says so, and teachers' phones show that pages can't be sent.
 
-### 5. Run the hub
+A brand-new Heltec has no hub modem firmware yet, so the hub won't find it.
+Go to **Set up devices**, pick role **Hub modem** on its card and click
+**Flash & set up**. The hub connects to it as soon as it's done. Reflashing
+the hub radio later works the same way: the hub pauses paging for about a
+minute and reconnects afterwards.
 
-```
-python hub.py COM5          (the modem's port)
-```
+### 4. Settings
+On the hub station's **Settings** tab:
+- **Staff PIN**: what teachers type on their phones. Teachers can't sign in
+  until one is set (parents are on the same Wi-Fi). Changing it signs every
+  phone out.
+- **Rooms**, and which rooms get pagers at the pager desk.
+- **Page wording**: each button's name and the message the pager shows, and
+  the General Message choices.
+- **Barcode scanner** (optional) for the pager desk.
 
-The console prints a QR code, and the hub station opens in the browser with
-the teacher QR code, a live board of pages and check-ins, and the setup tab.
+Everything is saved to `config.json` (in `hub\` when run from source, or
+`C:\ProgramData\PageForce\` for the installed app). Two settings are still
+file-only: `frequency_mhz` (leave at 917.5 unless you have interference, see
+below) and `public_url`, the address for the QR code if the hub PC's automatic
+address isn't the right one.
+
+### 5. Logs
+The hub writes a log file per day to `hub\logs\` (or
+`C:\ProgramData\PageForce\logs\`), so nothing depends on the console window.
 
 ### 6. Set up pagers and repeaters
 Plug each pager or repeater into the hub PC by USB (antenna on, any serial

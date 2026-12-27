@@ -24,8 +24,10 @@ import time
 
 import force_proto as fp
 
-HERE = pathlib.Path(__file__).resolve().parent
-ASSIGNMENTS_PATH = HERE / "assignments.json"
+import paths
+
+HERE = paths.HERE
+ASSIGNMENTS_PATH = paths.DATA / "assignments.json"
 
 LABEL_MAX = 40          # what fits on the pager's idle screen in two lines
 NAME_MAX = 24

@@ -24,9 +24,11 @@ from dataclasses import dataclass, field
 import serial
 from serial.tools import list_ports
 
-HERE = pathlib.Path(__file__).resolve().parent
-FIRMWARE_DIR = HERE / "firmware"
-REGISTRY_PATH = HERE / "devices.json"
+import paths
+
+HERE = paths.HERE
+FIRMWARE_DIR = paths.FIRMWARE
+REGISTRY_PATH = paths.DATA / "devices.json"
 
 ESPRESSIF_VID = 0x303A
 USB_JTAG_PID = 0x1001          # ESP32-S3 USB-Serial/JTAG: download mode, and HW-CDC apps (V4)
@@ -259,6 +261,7 @@ class Job:
     log: list[str] = field(default_factory=list)
     result: dict | None = None
     error: str | None = None
+    paused_link: bool = False        # the hub's radio was paused for this job
     started: float = field(default_factory=time.time)
 
     def to_dict(self) -> dict:
@@ -325,6 +328,8 @@ class Station:
         self.jobs: dict[str, Job] = {}
         self.flash_lock = threading.Lock()       # esptool is not re-entrant
         self.busy_ports: set[str] = set()
+        if hasattr(getattr(hub, "modem", None), "pause"):
+            hub.modem.station = self            # so the radio link skips ports being flashed
         self.port_cache: dict[str, dict] = {}    # port -> {"pid", "info", "error"}
 
     # ---------------------------------------------------------------- discovery
@@ -376,6 +381,20 @@ class Station:
                 "registered": self.registry.get(info.get("mac")) if info else None,
                 "probing_paused": flashing and cached is None,
             })
+        # The hub's own radio isn't probed (the hub has its port open); show it from what it told the hub.
+        link = getattr(self.hub, "modem", None)
+        mp = self.modem_port()
+        if mp and getattr(link, "connected", False) and mp not in self.busy_ports:
+            info = dict(getattr(link, "info", None) or {})
+            info.setdefault("role", "modem")
+            info.setdefault("board", link.board)
+            if link.freq is not None:
+                info["freq"] = link.freq
+            pid = next((p.pid for p in espressif_ports() if p.device == mp), 0)
+            out.insert(0, {"port": mp, "description": "", "pid": pid, "download_mode_ready": pid == USB_JTAG_PID,
+                           "info": info if info.get("fw") is not None else None, "error": None,
+                           "registered": self.registry.get(info.get("mac")) if info.get("mac") else None,
+                           "probing_paused": False, "hub_radio": True})
         for job in self.jobs.values():
             if job.state == "running":
                 out.append({"port": job.port, "busy": True, "job": job.id, "info": None, "error": None})
@@ -393,8 +412,9 @@ class Station:
                   want_id: int | None, freq: float | None = None) -> Job:
         if port in self.busy_ports:
             raise StationError(f"{port} is already being set up")
-        if port == self.modem_port():
-            raise StationError("That's the hub's own modem; stop the hub to reflash it")
+        hub_radio = port == self.modem_port()
+        if hub_radio and role != "modem":
+            raise StationError("That's the hub's own radio - it can only be set up as the hub modem")
         if role not in ROLE_LABEL:
             raise StationError("Unknown role")
         if action == "flash":
@@ -410,6 +430,11 @@ class Station:
         job = Job(uuid.uuid4().hex[:8], port, action, env, role, want_id, freq)
         self.jobs[job.id] = job
         self.busy_ports.add(port)
+        if hub_radio:
+            # Reflashing the hub's own radio: let go of its port for the job.
+            # Paging is refused with a clear message until it's back.
+            self.hub.modem.pause()
+            job.paused_link = True
         threading.Thread(target=self._run, args=(job,), daemon=True).start()
         return job
 
@@ -438,6 +463,8 @@ class Station:
             self._log(job, f"FAILED: {e}")
         finally:
             self.busy_ports.discard(job.port)
+            if job.paused_link:
+                self.hub.modem.resume()
             self.port_cache.clear()              # ports may have moved; re-identify
 
     # ---------------------------------------------------------------- flashing

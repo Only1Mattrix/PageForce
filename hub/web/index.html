@@ -113,6 +113,8 @@
   .secblock .sechead .label { margin: 0; }
   .secduty { font-size: 14px; color: var(--pf-slate-300); text-align: right; }
   .secduty.none { color: var(--pf-orange); }
+  .radiodown { display: flex; gap: 10px; align-items: center; background: var(--pf-alert); color: var(--pf-midnight);
+               border-radius: 12px; padding: 12px 14px; font-weight: 700; margin-bottom: 12px; }
   .find { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; color: var(--pf-sky); font-weight: 600; }
   .find.done { color: var(--pf-success); }
   .findbtn { margin-top: 10px; width: 100%; border: 1.5px solid var(--pf-sky); background: transparent; color: var(--pf-sky);
@@ -171,6 +173,7 @@
         <input id="child" type="text" maxlength="24" placeholder="First name" autocomplete="off" autocapitalize="words"></div>
     </div>
 
+    <div class="radiodown hidden" id="radioDown"></div>
     <div class="actions" id="actions"></div>
     <div id="err" class="err"></div>
 
@@ -437,6 +440,10 @@ async function refresh() {
   refreshRoster();
   let data;
   try { data = await api('/api/pages?room=' + encodeURIComponent($('room').value)); } catch (e) { return; }
+  $('radioDown').classList.toggle('hidden', data.radio_ok !== false);
+  $('radioDown').innerHTML = ICON('alert') + (data.radio_paused
+    ? "The hub's radio is being updated. Pages can't be sent for about a minute."
+    : "The hub's radio is offline, so pages can't be sent. Tell the check-in desk.");
   const box = $('pages');
   if (!data.pages.length) { box.innerHTML = '<div class="empty">No pages yet</div>'; return; }
   box.innerHTML = '';
