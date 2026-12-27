@@ -22,6 +22,11 @@ Console commands:
     assign <id> <text>     give a pager to a family (shown on its idle screen)
     clear <id>             pager returned: back to its QR code
     assigned               which pager is with which family
+    guard <id> <name>      make a pager a security staff pager
+    security [text]        Call Security: page every security pager
+    secalert [text]        Security Emergency: every security pager, urgent
+    find <id>              ask security to find a pager (hotter/colder search)
+    unfind <id>            stop that search
     cancel <id>            withdraw the open page on that pager
     pagers                 last check-in from each pager and repeater
     freq [MHz]             show or set the FORCE frequency (modem only;
@@ -39,6 +44,7 @@ import shlex
 import sys
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 
 import serial  # pip install pyserial
@@ -77,12 +83,17 @@ DEFAULT_CONFIG = {
                     "choices": ["Your child is asking for you", "Your child is upset",
                                 "Please bring your child's bag", "Please bring a snack or bottle"],
                     "allow_custom": True},
+        # Sent to every pager assigned to security staff at the pager desk
+        "security": {"label": "Call Security", "text": "Security needed",
+                     "description": "Pages everyone on security duty. The first to respond takes it."},
+        "security_emergency": {"label": "Security Emergency", "text": "SECURITY EMERGENCY - come now",
+                               "description": "Urgent. Every security pager alerts until each one responds."},
     },
 }
 
 
 def actions(cfg: dict) -> dict:
-    """The four actions, filled in from defaults; an old-style `messages`
+    """The page actions, filled in from defaults; an old-style `messages`
     list becomes the General Message choices."""
     out = {k: dict(v) for k, v in DEFAULT_CONFIG["actions"].items()}
     for k, v in (cfg.get("actions") or {}).items():
@@ -126,6 +137,9 @@ class OpenPage:
     undeliverable: bool = False
     rssi: int | None = None
     path: str = ""                 # "direct" or "via R1"
+    group: str = ""                # security call sent to several pagers at once
+    staff: str = ""                # security staff member's name on this pager
+    taken: bool = False            # another guard answered this security call first
 
     @property
     def state(self) -> str:
@@ -140,12 +154,39 @@ class OpenPage:
     def to_dict(self) -> dict:
         return {
             "msg_id": self.msg_id, "pager": self.pager, "text": self.text,
-            "kind": fp.KIND_NAMES.get(self.kind, "page"), "urgent": self.kind == fp.KIND_EMERGENCY,
+            "kind": fp.KIND_NAMES.get(self.kind, "page"), "urgent": fp.is_urgent(self.kind),
             "room": self.room, "child": self.child,
             "sender": self.sender, "created": self.created, "state": self.state,
             "delivered_at": self.delivered_at, "acked_at": self.acked_at,
-            "path": self.path, "sends": self.sends,
+            "path": self.path, "sends": self.sends, "staff": self.staff,
         }
+
+
+def group_dict(members: list[OpenPage]) -> dict:
+    """One teacher-facing entry for a security call sent to several pagers."""
+    first = members[0]
+    acked = sorted((m for m in members if m.acked_at), key=lambda m: m.acked_at)
+    live = [m for m in members if not m.cancelled]
+    if acked:
+        state = "acknowledged"
+    elif not live:
+        state = "cancelled"
+    elif any(m.delivered_at for m in live):
+        state = "no_response" if all(m.escalated for m in live if m.delivered_at) else "delivered"
+    elif all(m.undeliverable for m in live):
+        state = "not_delivered"
+    else:
+        state = "sending"
+    d = first.to_dict()
+    d.update({
+        "group": first.group, "pager": None, "state": state,
+        "responders": [m.staff or f"pager {m.pager}" for m in acked],
+        "acked_at": acked[0].acked_at if acked else None,
+        "delivered_at": min((m.delivered_at for m in members if m.delivered_at), default=None),
+        "recipients": [{"pager": m.pager, "staff": m.staff,
+                        "state": "taken" if m.taken else m.state} for m in members],
+    })
+    return d
 
 
 class Modem:
@@ -264,6 +305,9 @@ class Hub:
         self.msg_id = int(time.time()) & 0xFFFF
         self.pages: dict[int, OpenPage] = {}          # open page per pager
         self.history: collections.deque[OpenPage] = collections.deque(maxlen=300)
+        self.groups: dict[str, list[OpenPage]] = {}   # security calls: group id -> its pages
+        self.locates: dict[int, dict] = {}            # find my pager: target pager -> search
+        self.find_groups: dict[str, int] = {}         # security call id -> pager being found
         self.status: dict[int, dict] = {}             # last check-in per node
         self.assignments = desk.Assignments()         # pager -> family, saved to disk
         self._repair_at: dict[int, float] = {}        # last ASSIGN/CLEAR repair per pager
@@ -304,17 +348,18 @@ class Hub:
             self._log(f"TX {fp.TYPE_NAMES[type_]} -> {dst} {frame.hex()}")
         self.modem.send(frame)
 
+    def _need_modem(self):
+        if isinstance(self.modem, NullModem):
+            raise ValueError("station-only mode: no hub modem. Restart with the modem's "
+                             "port to send to pagers, e.g.  py hub.py COM10")
+
     def page(self, pager: int, text: str, kind=fp.KIND_PAGE, *,
              room: str = "", child: str = "", sender: str = "console") -> OpenPage:
+        self._need_modem()
         if not fp.is_pager(pager):
             raise ValueError(f"pager number must be 1-{0x0EFF}")
         with self.lock:
-            self.msg_id = (self.msg_id + 1) & 0xFFFF or 1
-            p = OpenPage(pager, self.msg_id, text, kind, room=room, child=child, sender=sender)
-            old = self.pages.get(pager)
-            if old and not old.acked_at:
-                old.cancelled = True          # superseded by the new page
-            self.pages[pager] = p
+            p = self._open(pager, text, kind, room=room, child=child, sender=sender)
             self.history.appendleft(p)
         self._send_page(p)
         label = {fp.KIND_EMERGENCY: "EMERGENCY page", fp.KIND_CLOTHES: "clothes page",
@@ -322,6 +367,142 @@ class Hub:
         who = f" [{sender}]" if sender != "console" else ""
         self._log(f"{label} -> pager {pager} (msg {p.msg_id}){who}: {text}")
         return p
+
+    def _open(self, pager: int, text: str, kind: int, **kw) -> OpenPage:
+        """New open page on a pager (under the lock); supersedes an unanswered one."""
+        self.msg_id = (self.msg_id + 1) & 0xFFFF or 1
+        p = OpenPage(pager, self.msg_id, text, kind, **kw)
+        old = self.pages.get(pager)
+        if old and not old.acked_at:
+            old.cancelled = True
+        self.pages[pager] = p
+        return p
+
+    def security_on_duty(self) -> list[dict]:
+        with self.lock:
+            return [{"pager": a["pager"], "name": a.get("staff", "")}
+                    for a in sorted(self.assignments.all(), key=lambda a: a["pager"])
+                    if a.get("role") == "security"]
+
+    def page_security(self, text: str, kind: int = fp.KIND_SECURITY, *,
+                      room: str = "", sender: str = "console") -> list[OpenPage]:
+        """Page every security staff pager at once. For Call Security the first
+        guard to respond takes it and the others' pagers stop; a Security
+        Emergency keeps alerting each pager until that guard responds."""
+        self._need_modem()
+        guards = self.security_on_duty()
+        if not guards:
+            raise ValueError("No security staff are on duty. Assign a security pager at the pager desk.")
+        with self.lock:
+            group = uuid.uuid4().hex[:10]
+            members = [self._open(g["pager"], text, kind, room=room, sender=sender,
+                                  group=group, staff=g["name"]) for g in guards]
+            self.history.appendleft(members[0])     # the group shows once in the history
+            self.groups[group] = members
+        for p in members:
+            self._send_page(p)
+        names = ", ".join(g["name"] or f"pager {g['pager']}" for g in guards)
+        label = "SECURITY EMERGENCY" if fp.is_urgent(kind) else "security call"
+        self._log(f"{label} -> {names}" + (f" [{sender}]" if sender != "console" else "") + f": {text}")
+        return members
+
+    def cancel_group(self, group: str) -> bool:
+        with self.lock:
+            members = self.groups.get(group)
+            if not members:
+                return False
+            live = [m for m in members if not m.acked_at and not m.cancelled]
+            for m in live:
+                m.cancelled = True
+                if self.pages.get(m.pager) is m:
+                    self.pages.pop(m.pager)
+        for m in live:
+            self._send_twice(fp.T_CANCEL, m.pager, fp.cancel_payload(m.msg_id))
+        self._log(f"cancelled security call {group}")
+        t = self.find_groups.get(group)
+        loc = self.locates.get(t) if t is not None else None
+        if loc and loc["group"] == group and loc["state"] in ("paging", "searching"):
+            self.stop_find(t, "stopped")
+        return True
+
+    # ---------------------------------------------------------------- find my pager
+
+    LOCATE_SECS = 600              # a search runs at most 10 minutes
+    LOCATE_RESEND = 30             # resend LOCATE/FIND this often (they may have missed it)
+
+    def start_find(self, target: int, *, room: str = "", sender: str = "console") -> dict:
+        """Ask security to find a pager: its owner isn't answering, or it's lost.
+        The pager beacons and shows "we're looking for you"; the first guard to
+        respond gets the hotter/colder finder on their pager."""
+        self._need_modem()
+        if not fp.is_pager(target):
+            raise ValueError(f"pager number must be 1-{0x0EFF}")
+        with self.lock:
+            cur = self.locates.get(target)
+            if cur and cur["state"] in ("paging", "searching"):
+                return dict(cur)
+            rec = self.assignments.get(target)
+            if rec and rec.get("role") == "security":
+                raise ValueError("That's a security pager")
+            st = self.status.get(target)
+        who = (rec or {}).get("label", "")
+        zone = ""
+        if st:
+            zone = "near the hub" if st.get("path") == "direct" else f"near {st['path'].replace('via ', '')}"
+        text = " - ".join(x for x in (f"Find pager {target:02d}", who, room, zone) if x)[:fp.MAX_TEXT]
+        members = self.page_security(text, fp.KIND_SECURITY, room=room, sender=sender)
+        loc = {"target": target, "room": room, "sender": sender, "group": members[0].group,
+               "state": "paging", "guard": "", "guard_pager": None, "started": time.time(),
+               "ended": None, "last_sent": 0.0, "label": who, "zone": zone}
+        with self.lock:
+            self.locates[target] = loc
+            self.find_groups[loc["group"]] = target
+        self._send_locate(loc)
+        self._log(f"FIND pager {target}: security paged ({text})")
+        return dict(loc)
+
+    def _send_locate(self, loc: dict):
+        loc["last_sent"] = time.time()
+        self._send(fp.T_LOCATE, loc["target"], fp.locate_payload(self.LOCATE_SECS))
+        if loc.get("guard_pager"):
+            self._send(fp.T_FIND, loc["guard_pager"],
+                       fp.find_payload(loc["target"], self.LOCATE_SECS, loc["label"] or loc["room"]))
+
+    def _start_finder(self, guard: OpenPage):
+        """A guard answered a find call: their pager becomes the finder."""
+        with self.lock:
+            target = self.find_groups.get(guard.group)
+            loc = self.locates.get(target) if target else None
+            if not loc or loc["state"] not in ("paging", "searching") or loc["guard_pager"]:
+                return
+            loc.update(state="searching", guard=guard.staff or f"pager {guard.pager}", guard_pager=guard.pager)
+        self._log(f"FIND pager {target}: {loc['guard']} is looking")
+        threading.Thread(target=lambda: (time.sleep(0.6), self._send_locate(loc)), daemon=True).start()
+
+    def stop_find(self, target: int, how: str = "stopped") -> dict | None:
+        """End a search: how is found, stopped or timeout."""
+        with self.lock:
+            loc = self.locates.get(target)
+            if not loc or loc["state"] not in ("paging", "searching"):
+                return None
+            loc.update(state=how, ended=time.time())
+            group = loc["group"]
+            unanswered = loc["guard_pager"] is None
+        def send():
+            self._send_twice(fp.T_LOCATE, target, fp.locate_payload(0))
+            if loc["guard_pager"]:
+                self._send_twice(fp.T_FIND, loc["guard_pager"], fp.find_payload(target, 0))
+            if unanswered:
+                self.cancel_group(group)          # nobody had answered: stop the security call too
+        threading.Thread(target=send, daemon=True).start()
+        self._log(f"FIND pager {target}: {how}" + (f" ({loc['guard']})" if loc["guard"] else ""))
+        return dict(loc)
+
+    def locate_info(self, target: int, since: float = 0) -> dict | None:
+        loc = self.locates.get(target)
+        if not loc or loc["started"] < since:
+            return None
+        return {k: loc[k] for k in ("state", "guard", "started", "ended", "zone")}
 
     def _send_page(self, p: OpenPage):
         p.sends += 1
@@ -335,8 +516,10 @@ class Hub:
             time.sleep(0.3)
 
     def assign(self, pager: int, label: str, *, family: str = "",
-               children: list[dict] | None = None, source: str = "console") -> dict:
+               children: list[dict] | None = None, source: str = "console",
+               role: str = "", staff: str = "") -> dict:
         """Give a pager to a family. The pager's idle screen shows `label`."""
+        self._need_modem()
         if not fp.is_pager(pager):
             raise ValueError(f"pager number must be 1-{0x0EFF}")
         label = desk.clean(label, desk.LABEL_MAX)
@@ -345,6 +528,8 @@ class Hub:
         rec = {"pager": pager, "label": label, "family": family,
                "children": children or [], "assigned_at": time.time(),
                "confirmed": False, "source": source}
+        if role:
+            rec.update(role=role, staff=staff)
         with self.lock:
             self.assignments.set(rec)
             self._repair_at[pager] = time.time()     # a STATUS already in flight isn't a miss
@@ -354,6 +539,7 @@ class Hub:
 
     def clear(self, pager: int) -> dict | None:
         """Pager returned: forget the family and put its QR code back."""
+        self._need_modem()
         with self.lock:
             p = self.pages.pop(pager, None)
             if p and not p.acked_at:
@@ -390,6 +576,10 @@ class Hub:
             self._log(f"RX {f.type_name} from {fp.node_name(f.src)} seq={f.seq} "
                       f"{path} rssi={rssi} snr={snr}")
 
+        stop: list[OpenPage] = []
+        update: list[OpenPage] = []
+        finder: OpenPage | None = None
+        found: int | None = None
         with self.lock:
             p = self.pages.get(f.src)
             if f.type == fp.T_ACK_RX:
@@ -408,8 +598,33 @@ class Hub:
                     if p.delivered_at is None:
                         p.delivered_at, p.path = p.acked_at, path
                     dt = p.acked_at - p.created
-                    self._log(f"ACKNOWLEDGED  pager {f.src} - parent pressed the button "
+                    who = p.staff or "parent"
+                    self._log(f"ACKNOWLEDGED  pager {f.src} - {who} pressed the button "
                               f"after {dt:.0f}s")
+                    if p.group in self.find_groups:
+                        finder = p
+                    loc = self.locates.get(f.src)
+                    if loc and loc["state"] in ("paging", "searching") and not p.group:
+                        found = f.src                    # the parent answered the page itself
+                    if p.group:
+                        responder = p.staff or f"pager {p.pager}"
+                        for m in self.groups.get(p.group, []):
+                            if m is p or m.acked_at or m.cancelled:
+                                continue
+                            if p.kind == fp.KIND_SECURITY:
+                                # first guard takes a routine call: the others see who did
+                                m.cancelled = m.taken = True
+                                if self.pages.get(m.pager) is m:
+                                    self.pages.pop(m.pager)
+                                stop.append(m)
+                            else:
+                                # emergency: everyone still comes, but they see who's on the way
+                                update.append(m)
+            elif f.type == fp.T_FOUND:
+                t = fp.parse_found(f.payload)["target"]
+                loc = self.locates.get(t)
+                if loc and loc["state"] in ("paging", "searching") and f.src in (t, loc["guard_pager"]):
+                    found = t
             elif f.type == fp.T_STATUS:
                 s = fp.parse_status(f.payload)
                 prev = self.status.get(f.src)
@@ -422,6 +637,43 @@ class Hub:
                     extra = f", relayed {s['relayed']}" if "relayed" in s else ""
                     self._log(f"{fp.node_name(f.src)} checked in {path} "
                               f"(batt {s['batt_mv']} mV, {rssi} dBm{extra})")
+        if stop or update:
+            self._tell_other_guards(p, stop, update)
+        if finder:
+            self._start_finder(finder)
+        if found is not None:
+            self.stop_find(found, "found")
+
+    def _tell_other_guards(self, p: OpenPage, stop: list[OpenPage], update: list[OpenPage]):
+        """One guard answered a security call. Routine call: the others' pagers
+        stop and show "Steve is responding". Emergency: the others keep alerting
+        (each must still respond), with "Steve responding" added to the message."""
+        who = p.staff or f"Pager {p.pager}"
+        if stop:
+            names = ", ".join(m.staff or f"pager {m.pager}" for m in stop)
+            self._log(f"security call taken by {who}; telling {names}")
+            target = self.find_groups.get(p.group)
+            doing = f"{who} is finding pager {target:02d}" if target else f"{who} is responding"
+            note = " - ".join(x for x in (p.room, doing) if x)
+            threading.Thread(target=lambda: [self._send_twice(fp.T_CANCEL, m.pager,
+                                                             fp.cancel_payload(m.msg_id, note))
+                                             for m in stop], daemon=True).start()
+        fresh = []
+        with self.lock:
+            for m in update:
+                if m.acked_at or m.cancelled:
+                    continue
+                n = self._open(m.pager, f"{m.text} - {who} responding"[:fp.MAX_TEXT], m.kind,
+                               room=m.room, sender=m.sender, group=m.group, staff=m.staff)
+                n.created = m.created                  # escalation still counts from the first page
+                members = self.groups.get(m.group, [])
+                members[members.index(m)] = n
+                fresh.append(n)
+        for n in fresh:
+            self._send_page(n)
+        if fresh:
+            self._log(f"{who} is responding to the security emergency; updated "
+                      + ", ".join(n.staff or f"pager {n.pager}" for n in fresh))
 
     def _reconcile(self, pager: int, showing_family: bool):
         """Called (under the lock) on each pager STATUS. Confirms an assignment
@@ -456,32 +708,60 @@ class Hub:
             with self.lock:
                 pages = [p for p in self.pages.values() if not p.acked_at and not p.cancelled]
             for p in pages:
-                if p.delivered_at is None:
-                    if now - p.last_send < RX_ACK_TIMEOUT:
-                        continue
-                    if p.sends < MAX_SENDS:
-                        self._send_page(p)
-                        continue
-                    if not p.undeliverable:
-                        p.undeliverable = True
-                        self._log(f"NOT DELIVERED  pager {p.pager} after {p.sends} tries "
-                                  f"- out of range, off, or dead battery")
-                    if now - p.last_send >= REPAGE_EVERY:
-                        self._send_page(p)
-                else:
-                    if now - p.last_send >= REPAGE_EVERY:
-                        self._send_page(p)
-                    if not p.escalated and now - p.created >= ESCALATE_AFTER:
-                        p.escalated = True
-                        self._log(f"NO RESPONSE  pager {p.pager} delivered but not "
-                                  f"acknowledged after {ESCALATE_AFTER}s - send a runner")
+                try:
+                    self._retry(p, now)
+                except Exception as e:    # e.g. modem unplugged: keep retrying, don't die
+                    self._log(f"send to pager {p.pager} failed: {e}")
+            with self.lock:
+                active = [l for l in self.locates.values() if l["state"] in ("paging", "searching")]
+            for loc in active:
+                try:
+                    if now - loc["started"] > self.LOCATE_SECS:
+                        self.stop_find(loc["target"], "timeout")
+                    elif now - loc["last_sent"] > self.LOCATE_RESEND:
+                        self._send_locate(loc)
+                except Exception as e:
+                    self._log(f"find pager {loc['target']}: send failed: {e}")
+
+    def _retry(self, p: "OpenPage", now: float):
+        if p.delivered_at is None:
+            if now - p.last_send < RX_ACK_TIMEOUT:
+                return
+            if p.sends < MAX_SENDS:
+                self._send_page(p)
+                return
+            if not p.undeliverable:
+                p.undeliverable = True
+                self._log(f"NOT DELIVERED  pager {p.pager} after {p.sends} tries "
+                          f"- out of range, off, or dead battery")
+            if now - p.last_send >= REPAGE_EVERY:
+                self._send_page(p)
+        else:
+            if now - p.last_send >= REPAGE_EVERY:
+                self._send_page(p)
+            if not p.escalated and now - p.created >= ESCALATE_AFTER:
+                p.escalated = True
+                self._log(f"NO RESPONSE  pager {p.pager} delivered but not "
+                          f"acknowledged after {ESCALATE_AFTER}s - send a runner")
 
     # ---------------------------------------------------------------- views
 
     def snapshot_pages(self, room: str | None = None, limit: int = 30) -> list[dict]:
         with self.lock:
             items = [p for p in self.history if room is None or p.room == room]
-            return [p.to_dict() for p in items[:limit]]
+            out = []
+            for p in items[:limit]:
+                if p.group and p.group in self.groups:
+                    d = group_dict(self.groups[p.group])
+                    t = self.find_groups.get(p.group)
+                    if t is not None:
+                        d["find"] = t
+                        d["locate"] = self.locate_info(t)
+                else:
+                    d = p.to_dict()
+                    d["locate"] = self.locate_info(p.pager, p.created)
+                out.append(d)
+            return out
 
     def print_pagers(self):
         if not self.status:
@@ -521,6 +801,16 @@ def run_console(hub: Hub):
                 hub.page(int(args[0]), " ".join(args[1:]), CONSOLE_KINDS[cmd])
             elif cmd == "assign" and len(args) >= 2:
                 hub.assign(int(args[0]), " ".join(args[1:]))
+            elif cmd == "guard" and len(args) == 2:
+                hub.assign(int(args[0]), f"SECURITY - {args[1]}", role="security", staff=args[1])
+            elif cmd == "find" and len(args) == 1:
+                hub.start_find(int(args[0]))
+            elif cmd == "unfind" and len(args) == 1:
+                hub.stop_find(int(args[0]), "stopped")
+            elif cmd in ("security", "secalert"):
+                kind = fp.KIND_SECURITY if cmd == "security" else fp.KIND_SECURITY_EMERGENCY
+                text = " ".join(args) or actions(hub.cfg)["security" if cmd == "security" else "security_emergency"]["text"]
+                hub.page_security(text, kind)
             elif cmd == "clear" and len(args) == 1:
                 hub.clear(int(args[0]))
             elif cmd == "cancel" and len(args) == 1:
@@ -551,7 +841,7 @@ def run_console(hub: Hub):
             elif cmd in ("quit", "exit", "q"):
                 return
             else:
-                print("  commands: page | urgent | clothes | message | assign | clear | assigned | cancel | pagers | freq | raw | quit")
+                print("  commands: page | urgent | clothes | message | assign | clear | assigned | guard | security | secalert | find | unfind | cancel | pagers | freq | raw | quit")
         except ValueError as e:
             print(f"  {e}")
 

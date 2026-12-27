@@ -59,7 +59,8 @@ def make_label(family: str, children: list[dict]) -> str:
 
 class Assignments:
     """pager number -> {pager, label, family, children[{name, room}], assigned_at,
-    confirmed, source}. Thread safety comes from the hub's lock."""
+    confirmed, source}, plus role "security" and staff (name) for a security
+    staff pager. Thread safety comes from the hub's lock."""
 
     def __init__(self, path: pathlib.Path | None = None):
         self.path = path or ASSIGNMENTS_PATH
@@ -138,6 +139,8 @@ class Desk:
         with self.hub.lock:
             assignments = self.hub.assignments.all()
             status = {a: dict(s) for a, s in self.hub.status.items()}
+            for a in assignments:
+                a["locate"] = self.hub.locate_info(a["pager"], a.get("assigned_at", 0))
         now = time.time()
         for a in assignments:
             s = status.get(a["pager"])
@@ -155,6 +158,17 @@ class Desk:
         pager = parse_token(str(body.get("pager", "")))
         if pager is None:
             raise ValueError("Scan a pager or type its number (1-3839)")
+        current = self.hub.assignments.get(pager)
+        if current and not body.get("replace"):
+            raise ValueError(f"Pager {pager:02d} is already with {current['label']}. "
+                             "Return it first, or pick another pager.")
+        if body.get("role") == "security":
+            # A security staff pager: gets every Call Security / Security Emergency
+            name = clean(body.get("staff", ""), 16)
+            if not name:
+                raise ValueError("Type the security person's name")
+            return self.hub.assign(pager, f"SECURITY - {name}", role="security", staff=name,
+                                   source="desk")
         family = clean(body.get("family", ""), NAME_MAX)
         rooms = self.rooms()
         children = []
@@ -168,10 +182,6 @@ class Desk:
             children.append({"name": name, "room": room})
         if not children:
             raise ValueError("Add at least one child")
-        current = self.hub.assignments.get(pager)
-        if current and not body.get("replace"):
-            raise ValueError(f"Pager {pager:02d} is already with {current['label']}. "
-                             "Return it first, or pick another pager.")
         return self.hub.assign(pager, make_label(family, children),
                                family=family, children=children, source="desk")
 

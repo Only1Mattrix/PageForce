@@ -63,6 +63,8 @@
 .k-emergency { --kind: var(--pf-alert); }
 .k-clothes { --kind: var(--pf-info); }
 .k-general { --kind: var(--pf-slate-500); }   /* lighter than --pf-slate so the rule shows on dark cards */
+.k-security { --kind: var(--pf-sky); }
+.k-sec-emergency { --kind: var(--pf-alert); }
 
 .mono { font-family: var(--font-mono); }
 .hidden { display: none !important; }

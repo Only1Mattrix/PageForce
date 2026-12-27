@@ -48,7 +48,7 @@ static float    freqMhz = force::RF_DEFAULT_FREQ_MHZ;
 static uint16_t txSeq = 0;
 static int16_t  lastRssi = 0;
 
-enum Screen { SCR_IDLE, SCR_PAGE, SCR_ACKED };
+enum Screen { SCR_IDLE, SCR_PAGE, SCR_ACKED, SCR_LOCATE, SCR_FIND };
 static Screen   screen = SCR_IDLE;
 static char     assignedTo[force::MAX_TEXT + 1] = "";
 
@@ -61,6 +61,22 @@ static uint32_t pageShownAt = 0;
 static uint32_t lastReminder = 0;
 
 static force::DupCache<> dups;       // copies arriving direct and via repeaters
+
+// Find my pager. A pager being looked for beacons at low power and shows
+// "we're looking for you"; a security pager in finder mode turns those
+// beacons' signal strength into a hotter/colder meter.
+#ifndef PF_LOCATE_POWER
+#define PF_LOCATE_POWER 0
+#endif
+static uint32_t locateUntil = 0;               // 0 = not being looked for
+static uint32_t nextBeaconAt = 0, nextLocatePulse = 0;
+static char     locateText[force::MAX_TEXT + 1] = "";
+static uint16_t findTarget = 0;                // 0 = not finding anyone
+static uint32_t findUntil = 0, findNextDraw = 0, findLastBeacon = 0;
+static char     findText[force::MAX_TEXT + 1] = "";
+static float    findEma = 0;                   // smoothed beacon RSSI (dBm)
+static float    findHist[4] = {0, 0, 0, 0};    // findEma once a second, for the trend
+static uint8_t  findDraws = 0;
 
 static uint32_t nextStatusAt = 0;
 static uint32_t statusDueAt = 0;     // a prompt STATUS after ASSIGN/CLEAR (0 = none)
@@ -241,6 +257,8 @@ static const char* kindLabel(uint8_t kind) {
     case force::K_EMERGENCY: return "EMERGENCY";
     case force::K_CLOTHES:   return "NEEDS CLOTHES";
     case force::K_GENERAL:   return "MESSAGE";
+    case force::K_SECURITY:  return "SECURITY";
+    case force::K_SECURITY_EMERGENCY: return "SECURITY ALERT";
     default:                 return "PAGE";
   }
 }
@@ -250,6 +268,9 @@ static void drawKindIcon(uint8_t kind, int16_t x, int16_t y, uint16_t ink) {
     case force::K_EMERGENCY: display.drawBitmap(x, y, pfbmp::ICON_EMERGENCY, pfbmp::ICON_EMERGENCY_W, pfbmp::ICON_EMERGENCY_H, ink); break;
     case force::K_CLOTHES:   display.drawBitmap(x, y, pfbmp::ICON_CLOTHES, pfbmp::ICON_CLOTHES_W, pfbmp::ICON_CLOTHES_H, ink); break;
     case force::K_GENERAL:   display.drawBitmap(x, y, pfbmp::ICON_GENERAL, pfbmp::ICON_GENERAL_W, pfbmp::ICON_GENERAL_H, ink); break;
+    case force::K_SECURITY:
+    case force::K_SECURITY_EMERGENCY:
+                             display.drawBitmap(x, y, pfbmp::ICON_SECURITY, pfbmp::ICON_SECURITY_W, pfbmp::ICON_SECURITY_H, ink); break;
     default:                 display.drawBitmap(x, y, pfbmp::ICON_PAGE, pfbmp::ICON_PAGE_W, pfbmp::ICON_PAGE_H, ink); break;
   }
 }
@@ -327,19 +348,24 @@ static void showIdle() {
 
 // A page: kind in the header, its icon beside the message. Emergencies are
 // drawn inverted (white on black) so they stand out on a monochrome screen.
-static void drawPageScreen(const char* header, const char* footer, bool inverted) {
+static void drawMessageScreen(const char* header, const char* text, uint8_t kind,
+                              const char* footer, bool inverted) {
   bool urgent = inverted;
   uint16_t ink = urgent ? WHITE : BLACK;
   if (urgent) display.fillScreen(BLACK);
   drawHeader(header);
   if (urgent) display.drawLine(0, 22, display.width(), 22, WHITE);   // keep the header edge visible
   const int16_t iconX = 6, iconY = 26 + (72 - pfbmp::ICON_PAGE_H) / 2;
-  drawKindIcon(pageKind, iconX, iconY, ink);
+  drawKindIcon(kind, iconX, iconY, ink);
   display.setTextColor(ink);
   const int16_t tx = iconX + pfbmp::ICON_PAGE_W + 8;
-  drawWrapped(pageText, tx, 26, display.width() - tx - 6, 72);
+  drawWrapped(text, tx, 26, display.width() - tx - 6, 72);
   drawFooter(footer, ink);
   display.setTextColor(BLACK);
+}
+
+static void drawPageScreen(const char* header, const char* footer, bool inverted) {
+  drawMessageScreen(header, pageText, pageKind, footer, inverted);
 }
 
 static void showPage() {
@@ -348,6 +374,16 @@ static void showPage() {
   drawPageScreen(kindLabel(pageKind), "Press button to acknowledge", force::isUrgent(pageKind));
   display.update();
   screen = SCR_PAGE;
+}
+
+// Another guard answered this security call: show who, stop the reminders,
+// and let one press dismiss it.
+static void showHandled() {
+  display.fastmodeOff();
+  display.clearMemory();
+  drawPageScreen("HANDLED", "Press button to dismiss", false);
+  display.update();
+  screen = SCR_ACKED;
 }
 
 static void showAcked() {
@@ -360,10 +396,105 @@ static void showAcked() {
 
 // ---------------------------------------------------------------- FORCE frames
 
+// ---------------------------------------------------------------- find my pager
+
+// The parent's pager while it's being looked for: inverted, so it stands out.
+static void showLocate() {
+  display.fastmodeOff();
+  display.clearMemory();
+  drawMessageScreen("LOCATING", locateText, force::K_GENERAL, "Press button when found", true);
+  display.update();
+  screen = SCR_LOCATE;
+}
+
+// Back to whatever was showing before the search.
+static void afterSearch() {
+  if (pageActive) { if (pageAcked) showAcked(); else showPage(); }
+  else showIdle();
+}
+
+static void stopLocate() {
+  locateUntil = 0;
+  Serial.println("# LOCATE stopped");
+  afterSearch();
+}
+
+// A beacon: header only, hops 0 so repeaters never pass it on, at low power.
+static void sendBeacon() {
+  uint8_t buf[force::HEADER_LEN];
+  force::writeHeader(buf, force::T_BEACON, myId, force::ADDR_BROADCAST, txSeq++);
+  buf[force::OFF_HOPS] = 0;
+  radio.setOutputPower(PF_LOCATE_POWER);
+  radio.transmit(buf, sizeof(buf));
+  radio.setOutputPower(PF_TX_POWER);
+  startRx();
+}
+
+static void sendFound(uint16_t target) {
+  uint8_t p[2];
+  force::put16(p, target);
+  sendFrame(force::T_FOUND, p, sizeof(p));
+}
+
+// Finder screen: a 10-bar signal meter, WARMER / COLDER, and who we're after.
+static void drawFinder() {
+  bool fresh = findLastBeacon && millis() - findLastBeacon < 4000;
+  int bars = 0;
+  if (fresh) {
+    // about -115 dBm (far) to -45 dBm (in arm's reach) at the beacons' low power
+    bars = (int)((findEma + 115.0f) / 7.0f + 0.5f);
+    bars = bars < 1 ? 1 : (bars > 10 ? 10 : bars);
+  }
+  const char* trend = "NO SIGNAL";
+  if (fresh && findHist[3] != 0) {
+    float d = findEma - findHist[3];             // change over the last ~3 seconds
+    trend = d > 3 ? "WARMER" : (d < -3 ? "COLDER" : "STEADY");
+  } else if (fresh) {
+    trend = "SIGNAL";
+  }
+
+  // A partial refresh each second; a full one now and then clears ghosting.
+  if (++findDraws % 20 == 0) display.fastmodeOff(); else display.fastmodeOn();
+  display.clearMemory();
+  char hdr[20];
+  snprintf(hdr, sizeof(hdr), "FIND PAGER %02u", findTarget);
+  drawHeader(hdr);
+  for (int i = 0; i < 10; i++) {
+    int16_t h = 8 + i * 6, x = 8 + i * 13, y = 96 - h;
+    if (i < bars) display.fillRect(x, y, 10, h, BLACK);
+    else display.drawRect(x, y, 10, h, BLACK);
+  }
+  display.setTextColor(BLACK);
+  display.setFont(&FreeSansBold12pt7b);
+  display.setCursor(148, 52);
+  display.print(trend);
+  display.setFont(&FreeSansBold9pt7b);
+  drawWrapped(findText[0] ? findText : "Walk until the bars rise", 148, 60, display.width() - 148 - 4, 38);
+  drawFooter(fresh ? "Press button when found" : "Keep moving - no signal yet");
+  display.update();
+  screen = SCR_FIND;
+}
+
+static void onBeacon(int16_t rssi) {
+  findEma = findLastBeacon ? findEma * 0.65f + rssi * 0.35f : (float)rssi;
+  findLastBeacon = millis();
+}
+
+static void stopFind() {
+  findTarget = 0;
+  pageActive = false;                            // the security call is done with
+  Serial.println("# FIND stopped");
+  showIdle();
+}
+
 static void handleFrame(const uint8_t* buf, size_t len, int16_t rssi, int8_t snr) {
   force::Header h;
   if (!force::parseHeader(buf, len, h)) return;
   if (h.dst != myId && h.dst != force::ADDR_BROADCAST) return;
+  if (h.type == force::T_BEACON) {               // the pager we're finding, heard directly
+    if (findTarget && h.src == findTarget && h.hops == 0) onBeacon(rssi);
+    return;
+  }
   if (h.src != force::ADDR_HUB) return;          // pagers only obey the hub
   if (dups.seen(h.src, h.seq, millis())) return;  // already handled this copy
   const uint8_t* p = buf + force::HEADER_LEN;
@@ -385,7 +516,7 @@ static void handleFrame(const uint8_t* buf, size_t len, int16_t rssi, int8_t snr
       if (repeat) return;                         // hub retry: already showing
 
       pageMsgId = msgId;
-      pageKind = p[2] <= (uint8_t)force::K_GENERAL ? p[2] : (uint8_t)force::K_GENERAL;
+      pageKind = p[2] <= (uint8_t)force::K_LAST ? p[2] : (uint8_t)force::K_GENERAL;
       size_t tl = min(plen - 3, (size_t)force::MAX_TEXT);
       memcpy(pageText, p + 3, tl);
       pageText[tl] = '\0';
@@ -425,11 +556,59 @@ static void handleFrame(const uint8_t* buf, size_t len, int16_t rssi, int8_t snr
       prefs.remove("asg");
       showIdle();
       break;
+    case force::T_LOCATE: {
+      if (broadcast || plen < 2) return;
+      uint16_t secs = force::get16(p);
+      if (secs == 0) { if (locateUntil) stopLocate(); break; }
+      bool already = locateUntil != 0;
+      locateUntil = millis() + (uint32_t)secs * 1000;      // the hub resends to extend it
+      if (already) break;
+      size_t tl = plen > 2 ? min(plen - 2, (size_t)force::MAX_TEXT) : 0;
+      if (tl) { memcpy(locateText, p + 2, tl); locateText[tl] = '\0'; }
+      else strcpy(locateText, "We're looking for you - please see a staff member");
+      Serial.printf("# LOCATE %us \"%s\"\n", secs, locateText);
+      nextBeaconAt = nextLocatePulse = millis();
+      showLocate();
+      break;
+    }
+    case force::T_FIND: {
+      if (broadcast || plen < 4) return;
+      uint16_t target = force::get16(p), secs = force::get16(p + 2);
+      if (secs == 0) { if (findTarget == target) stopFind(); break; }
+      bool already = findTarget == target;
+      findTarget = target;
+      findUntil = millis() + (uint32_t)secs * 1000;
+      if (already) break;
+      size_t tl = plen > 4 ? min(plen - 4, (size_t)force::MAX_TEXT) : 0;
+      memcpy(findText, p + 4, tl); findText[tl] = '\0';
+      findLastBeacon = 0; findEma = 0; findDraws = 0;
+      for (float& v : findHist) v = 0;
+      Serial.printf("# FIND pager %u for %us\n", target, secs);
+      led(true); vibe(true); delay(150); led(false); vibe(false);
+      display.fastmodeOff();
+      findDraws = 0;
+      drawFinder();
+      findNextDraw = millis() + 1000;
+      break;
+    }
     case force::T_CANCEL:
       if (plen >= 2 && force::get16(p) == pageMsgId && pageActive) {
-        Serial.println("# CANCEL");
-        pageActive = false;
-        showIdle();
+        if (plen > 2) {
+          // CANCEL with text: the call was handled by someone else (security).
+          // Repeats of it carry the same text, so redraw only once.
+          if (pageAcked) break;
+          size_t tl = min(plen - 2, (size_t)force::MAX_TEXT);
+          memcpy(pageText, p + 2, tl);
+          pageText[tl] = '\0';
+          pageAcked = true;               // no more reminders; a press dismisses
+          Serial.printf("# HANDLED \"%s\"\n", pageText);
+          led(true); vibe(true); delay(150); led(false); vibe(false);
+          showHandled();
+        } else {
+          Serial.println("# CANCEL");
+          pageActive = false;
+          showIdle();
+        }
       }
       break;
     default:
@@ -548,8 +727,27 @@ void loop() {
     if (st == RADIOLIB_ERR_NONE) handleFrame(buf, len, rssi, snr);
   }
 
-  // Parent pressed the button
-  if (buttonPressed()) {
+  // Parent (or guard) pressed the button
+  bool pressed = buttonPressed();
+  if (pressed && findTarget) {                   // guard: found them
+    uint16_t t = findTarget;
+    sendFound(t);
+    Serial.printf("# FOUND pager %u\n", t);
+    stopFind();
+    pressed = false;
+  }
+  if (pressed && locateUntil) {                  // parent: they've seen the screen
+    if (pageActive && !pageAcked) {
+      pageAcked = true;
+      if (pageMsgId != 0xFFFE) sendAckUser(pageMsgId);
+    }
+    replyJitter();
+    sendFound(myId);
+    Serial.println("# FOUND (this pager)");
+    stopLocate();
+    pressed = false;
+  }
+  if (pressed) {
     if (pageActive && !pageAcked) {
       pageAcked = true;
       if (pageMsgId != 0xFFFE) sendAckUser(pageMsgId);
@@ -562,8 +760,33 @@ void loop() {
     }
   }
 
-  // Remind until acknowledged
-  if (pageActive && !pageAcked && millis() - lastReminder > REMINDER_MS) {
+  // Being looked for: beacon about once a second, buzz every 5 s
+  if (locateUntil) {
+    uint32_t now = millis();
+    if ((int32_t)(now - locateUntil) >= 0) stopLocate();
+    else {
+      if ((int32_t)(now - nextBeaconAt) >= 0) { sendBeacon(); nextBeaconAt = now + 900 + (esp_random() % 200); }
+      if ((int32_t)(now - nextLocatePulse) >= 0) {
+        for (int i = 0; i < 2; i++) { led(true); vibe(true); delay(200); led(false); vibe(false); delay(150); }
+        nextLocatePulse = millis() + 5000;
+      }
+    }
+  }
+
+  // Finding a pager: redraw the meter about once a second
+  if (findTarget) {
+    uint32_t now = millis();
+    if ((int32_t)(now - findUntil) >= 0) stopFind();
+    else if ((int32_t)(now - findNextDraw) >= 0) {
+      findHist[3] = findHist[2]; findHist[2] = findHist[1]; findHist[1] = findHist[0];
+      findHist[0] = (findLastBeacon && now - findLastBeacon < 4000) ? findEma : 0;
+      drawFinder();
+      findNextDraw = millis() + 1000;
+    }
+  }
+
+  // Remind until acknowledged (a search has its own buzz)
+  if (pageActive && !pageAcked && !locateUntil && !findTarget && millis() - lastReminder > REMINDER_MS) {
     lastReminder = millis();
     alertPulse(pageKind);
   }

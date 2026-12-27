@@ -126,6 +126,9 @@ class WebApp:
         return text[: fp.MAX_TEXT]
 
     def send_page(self, body: dict, ip: str) -> dict:
+        kind = str(body.get("kind", ""))
+        if kind in ("security", "security_emergency"):
+            return self.send_security(body, ip, kind)
         try:
             pager = int(body.get("pager", 0))
         except (TypeError, ValueError):
@@ -137,6 +140,10 @@ class WebApp:
         kind = str(body.get("kind", ""))
         if kind not in acts:
             raise ValueError("Pick what kind of page to send")
+        # An emergency is sent only after the teacher holds the Send button
+        # (the app sets held=true), so a stray tap can't panic a parent.
+        if kind == "emergency" and body.get("held") is not True:
+            raise ValueError("Hold the button for 2 seconds to send an emergency page")
         if kind == "general":
             message = self.clean(body.get("message", ""), 48)
             allowed = acts["general"].get("choices", [])
@@ -155,6 +162,22 @@ class WebApp:
         p = self.hub.page(pager, text, fp.KINDS[kind],
                           room=room, child=child, sender=f"{room or 'web'} @ {ip}")
         return p.to_dict()
+
+    def send_security(self, body: dict, ip: str, kind: str) -> dict:
+        """Call Security / Security Emergency: every security pager, no pager number."""
+        import hub as hub_mod
+        acts = hub_mod.actions(self.cfg)
+        if kind == "security_emergency" and body.get("held") is not True:
+            raise ValueError("Hold the button for 2 seconds to send a security emergency")
+        rooms = self.cfg.get("rooms", [])
+        room = self.clean(body.get("room", ""), 24)
+        if rooms and room not in rooms:
+            raise ValueError("Pick your room")
+        text = self.compose("", room, acts[kind]["text"])
+        members = self.hub.page_security(text, fp.KINDS[kind], room=room,
+                                         sender=f"{room or 'web'} @ {ip}")
+        with self.hub.lock:
+            return hub_mod.group_dict(members)
 
 
 def make_handler(app: WebApp):
@@ -255,7 +278,7 @@ def make_handler(app: WebApp):
                     room = parse_qs(urlparse(self.path).query).get("room", [""])[0]
                     with app.hub.lock:
                         roster = app.hub.assignments.in_room(room)
-                    self._json(HTTPStatus.OK, {"roster": roster})
+                    self._json(HTTPStatus.OK, {"roster": roster, "security": app.hub.security_on_duty()})
             elif path == "/api/nodes":
                 if self._authed():
                     with app.hub.lock:
@@ -336,6 +359,7 @@ def make_handler(app: WebApp):
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
 
         def _desk_post(self, action: str, body: dict):
+            import desk as desk_mod
             d = app.desk
             try:
                 if action == "scan":
@@ -348,6 +372,14 @@ def make_handler(app: WebApp):
                     return self._json(HTTPStatus.OK, {"ok": True, "was": rec})
                 if action == "return_all":
                     return self._json(HTTPStatus.OK, {"ok": True, "count": d.release_all()})
+                if action in ("find", "find_stop"):
+                    # A lost pager: ask security to find it
+                    pager = desk_mod.parse_token(str(body.get("pager", "")))
+                    if pager is None:
+                        raise ValueError("Not a pager number")
+                    if action == "find":
+                        return self._json(HTTPStatus.OK, app.hub.start_find(pager, sender="pager desk"))
+                    return self._json(HTTPStatus.OK, app.hub.stop_find(pager, "stopped") or {})
             except ValueError as e:
                 return self._json(HTTPStatus.BAD_REQUEST, {"error": str(e)})
             return self._json(HTTPStatus.NOT_FOUND, {"error": "not found"})
@@ -385,8 +417,26 @@ def make_handler(app: WebApp):
             try:
                 if path == "/api/page":
                     return self._json(HTTPStatus.OK, app.send_page(body, self.ip))
+                if path in ("/api/find", "/api/find_stop"):
+                    # A teacher asks security to find a parent who isn't answering.
+                    # Only for a pager this room has paged, so it can't track anyone else.
+                    pager = int(body.get("pager", 0))
+                    room = app.clean(body.get("room", ""), 24)
+                    with app.hub.lock:
+                        paged = any(p.pager == pager and p.room == room and not p.group
+                                    for p in app.hub.history)
+                    if not paged:
+                        raise ValueError("You can only search for a pager your room has paged")
+                    if path == "/api/find":
+                        loc = app.hub.start_find(pager, room=room, sender=f"{room} @ {self.ip}")
+                    else:
+                        loc = app.hub.stop_find(pager, "stopped") or {}
+                    return self._json(HTTPStatus.OK, loc)
                 if path == "/api/cancel":
-                    ok = app.hub.cancel(int(body.get("pager", 0)), int(body.get("msg_id", 0)))
+                    if body.get("group"):
+                        ok = app.hub.cancel_group(str(body["group"]))
+                    else:
+                        ok = app.hub.cancel(int(body.get("pager", 0)), int(body.get("msg_id", 0)))
                     return self._json(HTTPStatus.OK if ok else HTTPStatus.CONFLICT,
                                       {"ok": ok} if ok else {"error": "That page is no longer open"})
             except ValueError as e:

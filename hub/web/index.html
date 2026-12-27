@@ -101,6 +101,23 @@
   .send { width: 100%; border: 0; border-radius: 14px; padding: 17px; font: 700 21px var(--font-ui); margin-top: 6px;
           display: flex; align-items: center; justify-content: center; gap: 10px; cursor: pointer; }
   .send:disabled { opacity: .45; }
+  /* hold-to-send (emergency): a fill sweeps across while the button is held */
+  .send.hold { position: relative; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .send.hold > * { position: relative; z-index: 1; }
+  .send.hold .fill { position: absolute; inset: 0; z-index: 0; background: var(--pf-midnight); opacity: .35;
+                     transform: scaleX(0); transform-origin: left center; }
+  .send.hold.done .fill { opacity: .55; }
+  /* security section */
+  .secblock { margin-top: 18px; }
+  .secblock .sechead { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; margin: 0 2px 8px; }
+  .secblock .sechead .label { margin: 0; }
+  .secduty { font-size: 14px; color: var(--pf-slate-300); text-align: right; }
+  .secduty.none { color: var(--pf-orange); }
+  .find { display: flex; align-items: center; gap: 8px; margin-top: 8px; font-size: 14px; color: var(--pf-sky); font-weight: 600; }
+  .find.done { color: var(--pf-success); }
+  .findbtn { margin-top: 10px; width: 100%; border: 1.5px solid var(--pf-sky); background: transparent; color: var(--pf-sky);
+             border-radius: 12px; padding: 11px; font: 700 16px var(--font-ui); display: flex; gap: 8px; align-items: center; justify-content: center; }
+  .holdhint { text-align: center; color: var(--pf-slate-400); font-size: 14px; margin-top: 8px; }
   .ghost { width: 100%; background: transparent; border: 0; color: var(--pf-slate-300); padding: 14px; font-size: 17px; margin-top: 4px; }
 
   /* sign in */
@@ -157,6 +174,11 @@
     <div class="actions" id="actions"></div>
     <div id="err" class="err"></div>
 
+    <div class="secblock hidden" id="secBlock">
+      <div class="sechead"><p class="label">Security</p><span class="secduty" id="secDuty"></span></div>
+      <div class="actions" id="secActions"></div>
+    </div>
+
     <h2 id="listTitle">Recent pages</h2>
     <div id="pages"><div class="empty">No pages yet</div></div>
   </main>
@@ -174,6 +196,7 @@
     <input id="custom" class="custom" maxlength="48" placeholder="Or type a short message">
   </div>
   <button id="sheetSend" class="send" type="button"></button>
+  <div id="holdHint" class="holdhint hidden">Hold for 2 seconds. Let go to cancel.</div>
   <button id="sheetCancel" class="ghost" type="button">Cancel</button>
 </div>
 
@@ -187,7 +210,13 @@ const KIND = {
   emergency: { icon: 'alert', cls: 'on-alert',  kcls: 'k-emergency' },
   clothes:   { icon: 'shirt', cls: 'on-info',   kcls: 'k-clothes' },
   general:   { icon: 'info',  cls: 'on-slate',  kcls: 'k-general' },
+  security:  { icon: 'shield', cls: 'on-sky',   kcls: 'k-security' },
+  security_emergency: { icon: 'shield', cls: 'on-alert', kcls: 'k-sec-emergency' },
 };
+const SECURITY = ['security', 'security_emergency'];
+const HOLD = ['emergency', 'security_emergency'];      // these need a 2-second hold to send
+let onDuty = [];                                        // security staff pagers, from the pager desk
+const names = (list) => list.length <= 1 ? (list[0] || '') : list.slice(0, -1).join(', ') + ' and ' + list[list.length - 1];
 const STATE = {
   sending:       { label: 'Sending',       icon: 'clock', hint: 'Waiting for the pager to answer' },
   delivered:     { label: 'Delivered',     icon: 'tower', hint: 'Pager is buzzing - waiting for the parent' },
@@ -238,6 +267,16 @@ async function showApp() {
     b.onclick = () => openSheet(kind);
     box.appendChild(b);
   }
+  const sbox = $('secActions'); sbox.innerHTML = '';
+  for (const kind of SECURITY) {
+    const a = cfg.actions[kind]; if (!a) continue;
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'action ' + KIND[kind].cls;
+    b.innerHTML = `${ICON(KIND[kind].icon)}<span>${esc(a.label)}</span>${ICON('chevron', 'icon chev')}`;
+    b.onclick = () => openSheet(kind);
+    sbox.appendChild(b);
+  }
+  $('secBlock').classList.toggle('hidden', !sbox.children.length);
   $('login').classList.add('hidden'); $('app').classList.remove('hidden');
   updateTitle(); refresh();
   clearInterval(pollTimer); pollTimer = setInterval(refresh, 2000);
@@ -251,8 +290,13 @@ function updateTitle() { $('listTitle').textContent = 'Pages from ' + $('room').
 
 function openSheet(kind) {
   $('err').textContent = '';
+  const sec = SECURITY.includes(kind);
+  if (sec && !onDuty.length) {
+    toast(ICON('alert') + 'No security staff are on duty right now');
+    return;
+  }
   const n = pagerNum();
-  if (!(n >= 1 && n <= 3839)) {
+  if (!sec && !(n >= 1 && n <= 3839)) {
     $('pagerField').classList.add('missing'); $('pager').focus();
     $('err').textContent = 'Enter the pager number from the child\'s name tag first';
     return;
@@ -265,7 +309,8 @@ function openSheet(kind) {
   $('sheetTitle').textContent = a.label;
   $('sheetDesc').textContent = a.description || '';
   const child = $('child').value.trim();
-  $('sheetTo').textContent = 'Pager ' + String(n).padStart(2, '0') + (child ? ' · ' + child : '');
+  $('sheetTo').textContent = sec ? 'Security: ' + names(onDuty.map(g => g.name || 'Pager ' + g.pager))
+                                : 'Pager ' + String(n).padStart(2, '0') + (child ? ' · ' + child : '');
   $('sheetLine').textContent = kind === 'general' ? $('room').value : $('room').value + ' - ' + a.text;
   const general = kind === 'general';
   $('sheetChoices').classList.toggle('hidden', !general);
@@ -281,7 +326,13 @@ function openSheet(kind) {
   }
   const send = $('sheetSend');
   send.className = 'send ' + KIND[kind].cls;
-  send.innerHTML = ICON(KIND[kind].icon) + (kind === 'emergency' ? 'Send Emergency Page' : 'Send page');
+  const hold = HOLD.includes(kind);
+  holdLabel = 'Hold to send ' + a.label;
+  send.classList.toggle('hold', hold);
+  send.innerHTML = hold
+    ? '<span class="fill"></span>' + ICON(KIND[kind].icon) + `<span id="sendLabel">${esc(holdLabel)}</span>`
+    : ICON(KIND[kind].icon) + (sec ? 'Call security' : 'Send page');
+  $('holdHint').classList.toggle('hidden', !hold);
   markChoice();
   $('scrim').classList.remove('hidden'); sh.classList.remove('hidden');
 }
@@ -290,24 +341,66 @@ function markChoice() {
   if (sheetKind === 'general') $('sheetSend').disabled = !(sheetChoice || $('custom').value.trim());
   else $('sheetSend').disabled = false;
 }
-function closeSheet() { $('scrim').classList.add('hidden'); $('sheet').classList.add('hidden'); sheetKind = null; }
+function closeSheet() { holdReset(); $('scrim').classList.add('hidden'); $('sheet').classList.add('hidden'); sheetKind = null; }
 $('custom').oninput = () => { sheetChoice = null; markChoice(); };
 $('scrim').onclick = closeSheet;
 $('sheetCancel').onclick = closeSheet;
 
-$('sheetSend').onclick = async () => {
+async function sendPage(held) {
   const kind = sheetKind; if (!kind) return;
   $('sheetSend').disabled = true;
-  const body = { kind, pager: pagerNum(), room: $('room').value, child: $('child').value };
+  const sec = SECURITY.includes(kind);
+  const body = sec ? { kind, room: $('room').value }
+                   : { kind, pager: pagerNum(), room: $('room').value, child: $('child').value };
   if (kind === 'general') body.message = sheetChoice || $('custom').value.trim();
+  if (held) body.held = true;
   try {
     await api('/api/page', body);
     closeSheet();
-    toast(ICON('check') + 'Paging pager ' + String(body.pager).padStart(2, '0'));
-    $('pager').value = ''; $('child').value = ''; markKid();
+    if (sec) toast(ICON('check') + 'Calling security');
+    else {
+      toast(ICON('check') + 'Paging pager ' + String(body.pager).padStart(2, '0'));
+      $('pager').value = ''; $('child').value = ''; markKid();
+    }
     refresh();
-  } catch (e) { $('sheetSend').disabled = false; toast(ICON('alert') + esc(e.message)); }
-};
+  } catch (e) { $('sheetSend').disabled = false; holdReset(); toast(ICON('alert') + esc(e.message)); }
+}
+
+// Normal pages send on a tap; an emergency needs the button held for HOLD_MS.
+$('sheetSend').onclick = () => { if (sheetKind && !HOLD.includes(sheetKind)) sendPage(false); };
+
+const HOLD_MS = 2000;
+let holdStart = 0, holdRaf = 0, holdLabel = 'Hold to send';
+function holdFill(f) { const el = $('sheetSend').querySelector('.fill'); if (el) el.style.transform = `scaleX(${f})`; }
+function holdReset() {
+  cancelAnimationFrame(holdRaf); holdRaf = 0; holdStart = 0; holdFill(0);
+  const b = $('sheetSend'); b.classList.remove('done');
+  const l = $('sendLabel'); if (l) l.textContent = holdLabel;
+}
+function holdBegin(e) {
+  if (!HOLD.includes(sheetKind) || $('sheetSend').disabled || holdStart) return;
+  e.preventDefault();
+  holdStart = performance.now();
+  $('sendLabel').textContent = 'Keep holding...';
+  if (navigator.vibrate) navigator.vibrate(15);
+  const tick = now => {
+    const f = Math.min(1, (now - holdStart) / HOLD_MS);
+    holdFill(f);
+    if (f < 1) { holdRaf = requestAnimationFrame(tick); return; }
+    holdRaf = 0; holdStart = 0;
+    $('sheetSend').classList.add('done'); $('sendLabel').textContent = 'Sending...';
+    if (navigator.vibrate) navigator.vibrate([30, 40, 30]);
+    sendPage(true);
+  };
+  holdRaf = requestAnimationFrame(tick);
+}
+function holdEnd() { if (holdStart) holdReset(); }     // let go early: nothing is sent
+const sb = $('sheetSend');
+sb.addEventListener('pointerdown', holdBegin);
+['pointerup', 'pointerleave', 'pointercancel'].forEach(t => sb.addEventListener(t, holdEnd));
+sb.addEventListener('contextmenu', e => { if (HOLD.includes(sheetKind)) e.preventDefault(); });
+sb.addEventListener('keydown', e => { if ((e.key === ' ' || e.key === 'Enter') && !e.repeat) holdBegin(e); });
+sb.addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'Enter') holdEnd(); });
 
 // ------------------------------------------------------------ status list
 
@@ -320,6 +413,10 @@ function ago(t, now) {
 let rosterKey = '';
 async function refreshRoster() {
   let r; try { r = await api('/api/roster?room=' + encodeURIComponent($('room').value)); } catch (e) { return; }
+  onDuty = r.security || [];
+  const duty = $('secDuty');
+  duty.textContent = onDuty.length ? 'On duty: ' + names(onDuty.map(g => g.name || 'Pager ' + g.pager)) : 'Nobody on duty';
+  duty.classList.toggle('none', !onDuty.length);
   const key = JSON.stringify(r.roster); if (key === rosterKey) return; rosterKey = key;
   $('rosterWrap').classList.toggle('hidden', !r.roster.length);
   $('roster').innerHTML = r.roster.map(k =>
@@ -344,26 +441,75 @@ async function refresh() {
   if (!data.pages.length) { box.innerHTML = '<div class="empty">No pages yet</div>'; return; }
   box.innerHTML = '';
   for (const p of data.pages) {
-    const st = STATE[p.state] || STATE.sending, k = KIND[p.kind] || KIND.page;
+    let st = STATE[p.state] || STATE.sending; const k = KIND[p.kind] || KIND.page;
     const label = (cfg.actions[p.kind] || {}).label || 'Page';
-    const msg = p.kind === 'general' ? p.text.split(' - ').pop() : label;
+    const isGroup = !!p.group;
+    const msg = p.find != null ? 'Find pager ' + String(p.find).padStart(2, '0')
+              : p.kind === 'general' ? p.text.split(' - ').pop() : label;
+    if (isGroup) {
+      // a security call: one card for all security pagers
+      const r = p.responders || [];
+      const hints = {
+        sending: 'Paging security', delivered: 'Security pagers are buzzing',
+        acknowledged: r.length > 1 ? names(r) + ' are on the way' : names(r) + ' is on the way',
+        no_response: 'Security got it but nobody answered - send someone',
+        not_delivered: "Security pagers aren't answering",
+      };
+      st = { ...st, hint: hints[p.state] ?? st.hint };
+    }
     const row = document.createElement('div'); row.className = 'page ' + k.kcls;
+    const top = isGroup
+      ? `<span class="num">Security</span><span>${esc((p.recipients || []).map(x => x.staff || 'Pager ' + x.pager).join(', '))}</span>`
+      : `<span class="num">Pager ${String(p.pager).padStart(2, '0')}</span>${p.child ? `<span>${esc(p.child)}</span>` : ''}`;
     row.innerHTML = `<div class="body">
-        <div class="top"><span class="num">Pager ${String(p.pager).padStart(2, '0')}</span>${p.child ? `<span>${esc(p.child)}</span>` : ''}</div>
+        <div class="top">${top}</div>
         <div class="msg">${esc(msg)}</div>
         <div class="meta">${ago(p.created, data.now)}${p.path ? ' · ' + esc(p.path) : ''}</div>
         ${st.hint ? `<div class="hint ${st.warn ? 'warn' : ''}">${esc(st.hint)}</div>` : ''}
+        ${findLine(p.locate)}
       </div><span class="chip st-${p.state}">${ICON(st.icon)}${st.label}</span>`;
+    const searching = p.locate && ['paging', 'searching'].includes(p.locate.state);
+    if (!isGroup && ['no_response', 'not_delivered'].includes(p.state) && !searching) {
+      // Teachers stay in the room: this asks security to go and find the parent
+      const f = document.createElement('button'); f.type = 'button'; f.className = 'findbtn';
+      f.innerHTML = ICON('shield') + 'Find parent (asks security)';
+      f.onclick = async () => {
+        if (!onDuty.length) { toast(ICON('alert') + 'No security staff are on duty right now'); return; }
+        try { await api('/api/find', { pager: p.pager, room: $('room').value }); toast(ICON('check') + 'Security asked to find the parent'); refresh(); }
+        catch (e) { toast(ICON('alert') + esc(e.message)); }
+      };
+      row.querySelector('.body').appendChild(f);
+    }
+    if (!isGroup && searching) {
+      const c = document.createElement('button'); c.type = 'button'; c.className = 'cancel'; c.textContent = 'Stop search';
+      c.onclick = async () => {
+        try { await api('/api/find_stop', { pager: p.pager, room: $('room').value }); toast('Search stopped'); refresh(); }
+        catch (e) { toast(esc(e.message)); }
+      };
+      row.querySelector('.body').appendChild(c);
+    }
     if (['sending', 'delivered', 'no_response', 'not_delivered'].includes(p.state)) {
       const c = document.createElement('button'); c.type = 'button'; c.className = 'cancel'; c.textContent = 'Cancel page';
       c.onclick = async () => {
-        try { await api('/api/cancel', { pager: p.pager, msg_id: p.msg_id }); toast('Page cancelled'); refresh(); }
+        try { await api('/api/cancel', isGroup ? { group: p.group } : { pager: p.pager, msg_id: p.msg_id }); toast('Page cancelled'); refresh(); }
         catch (e) { toast(esc(e.message)); }
       };
       row.querySelector('.body').appendChild(c);
     }
     box.appendChild(row);
   }
+}
+
+function findLine(l) {
+  if (!l) return '';
+  const t = {
+    paging: [ICON('shield'), 'Security asked to find the parent', ''],
+    searching: [ICON('shield'), esc(l.guard) + ' is looking for them', ''],
+    found: [ICON('check'), 'Found' + (l.guard ? ' by ' + esc(l.guard) : ''), 'done'],
+    stopped: [ICON('x'), 'Search stopped', ''],
+    timeout: [ICON('clock'), 'Search ended after 10 minutes', ''],
+  }[l.state];
+  return t ? `<div class="find ${t[2]}">${t[0]}${t[1]}</div>` : '';
 }
 
 // ------------------------------------------------------------ wiring

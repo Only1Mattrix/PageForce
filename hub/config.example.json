@@ -37,6 +37,16 @@
         "Please bring a snack or bottle"
       ],
       "allow_custom": true
+    },
+    "security": {
+      "label": "Call Security",
+      "text": "Security needed",
+      "description": "Pages everyone on security duty. The first to respond takes it."
+    },
+    "security_emergency": {
+      "label": "Security Emergency",
+      "text": "SECURITY EMERGENCY - come now",
+      "description": "Urgent. Every security pager alerts until each one responds."
     }
   }
 }

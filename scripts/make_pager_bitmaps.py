@@ -24,7 +24,8 @@ ASSETS = ROOT / "hub" / "web" / "assets"
 OUT = ROOT / "include" / "pf_bitmaps.h"
 
 ICON_SIZE = 40
-ICONS = {"chat": "ICON_PAGE", "alert": "ICON_EMERGENCY", "shirt": "ICON_CLOTHES", "info": "ICON_GENERAL"}
+ICONS = {"chat": "ICON_PAGE", "alert": "ICON_EMERGENCY", "shirt": "ICON_CLOTHES", "info": "ICON_GENERAL",
+         "shield": "ICON_SECURITY"}
 MARK_HEIGHT = 92
 
 

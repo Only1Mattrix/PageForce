@@ -48,12 +48,18 @@ T_STATUS = 0x04
 T_ASSIGN = 0x05
 T_CLEAR = 0x06
 T_CANCEL = 0x07
+# Find my pager (pager fw 6+)
+T_LOCATE = 0x08    # hub -> pager: secs(2) [text]: beacon and show "we're looking for you"
+T_BEACON = 0x09    # pager -> all: hops 0, low power, never relayed
+T_FIND = 0x0A      # hub -> pager: target(2) secs(2) [text]: hotter/colder finder
+T_FOUND = 0x0B     # pager -> hub: target(2): the search is over
 
 SF_ASSIGNED = 0x01        # STATUS flags (pagers): showing a family, not the QR
 
 TYPE_NAMES = {
     T_PAGE: "PAGE", T_ACK_RX: "ACK_RX", T_ACK_USER: "ACK_USER",
     T_STATUS: "STATUS", T_ASSIGN: "ASSIGN", T_CLEAR: "CLEAR", T_CANCEL: "CANCEL",
+    T_LOCATE: "LOCATE", T_BEACON: "BEACON", T_FIND: "FIND", T_FOUND: "FOUND",
 }
 
 # Message kinds (PAGE payload byte 2), matching the teacher app's actions.
@@ -61,8 +67,17 @@ KIND_PAGE = 0          # Page Parent
 KIND_EMERGENCY = 1     # Emergency Page (urgent)
 KIND_CLOTHES = 2       # Needs Clothes
 KIND_GENERAL = 3       # General Message
-KINDS = {"page": KIND_PAGE, "emergency": KIND_EMERGENCY, "clothes": KIND_CLOTHES, "general": KIND_GENERAL}
+KIND_SECURITY = 4      # Call Security (to every security staff pager)
+KIND_SECURITY_EMERGENCY = 5   # Security Emergency (urgent, every security pager)
+KINDS = {"page": KIND_PAGE, "emergency": KIND_EMERGENCY, "clothes": KIND_CLOTHES, "general": KIND_GENERAL,
+         "security": KIND_SECURITY, "security_emergency": KIND_SECURITY_EMERGENCY}
 KIND_NAMES = {v: k for k, v in KINDS.items()}
+SECURITY_KINDS = (KIND_SECURITY, KIND_SECURITY_EMERGENCY)
+
+
+def is_urgent(kind: int) -> bool:
+    """Urgent kinds get the inverted screen and the stronger alert on the pager."""
+    return kind in (KIND_EMERGENCY, KIND_SECURITY_EMERGENCY)
 
 # Older names, kept so console commands read naturally
 P_NORMAL = KIND_PAGE
@@ -125,8 +140,10 @@ def assign_payload(text: str) -> bytes:
     return _text(text)
 
 
-def cancel_payload(msg_id: int) -> bytes:
-    return struct.pack("<H", msg_id & 0xFFFF)
+def cancel_payload(msg_id: int, text: str = "") -> bytes:
+    """CANCEL; with text, fw 5+ pagers show HANDLED and the text instead of going idle
+    (older firmware just goes idle)."""
+    return struct.pack("<H", msg_id & 0xFFFF) + (_text(text) if text else b"")
 
 
 # ---- payload parsers (pager -> hub)
@@ -134,6 +151,19 @@ def cancel_payload(msg_id: int) -> bytes:
 def parse_ack_rx(p: bytes) -> dict:
     msg_id, rssi, snr = struct.unpack_from("<Hhb", p)
     return {"msg_id": msg_id, "rssi": rssi, "snr": snr}
+
+
+def locate_payload(secs: int, text: str = "") -> bytes:
+    return struct.pack("<H", secs & 0xFFFF) + (_text(text) if text else b"")
+
+
+def find_payload(target: int, secs: int, text: str = "") -> bytes:
+    return struct.pack("<HH", target, secs & 0xFFFF) + (_text(text) if text else b"")
+
+
+def parse_found(p: bytes) -> dict:
+    (target,) = struct.unpack_from("<H", p)
+    return {"target": target}
 
 
 def parse_ack_user(p: bytes) -> dict:

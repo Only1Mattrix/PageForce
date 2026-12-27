@@ -49,6 +49,7 @@
   .banner.ok { background: #F0FDF4; border: 1px solid #BBF7D0; color: #14532D; }
   .out { display: grid; grid-template-columns: 58px 1fr auto; gap: 12px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--pf-slate-200); }
   .out:last-child { border-bottom: 0; }
+  .out .acts { display: flex; flex-direction: column; gap: 6px; }
   .out .num { font: 700 22px var(--font-mono); text-align: center; background: var(--pf-cloud); border-radius: 10px; padding: 6px 0; }
   .out .who { font-weight: 700; }
   .out .kids { font-size: 13px; color: var(--pf-slate-600); }
@@ -60,6 +61,14 @@
   .toast { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); background: var(--pf-midnight); color: #fff; padding: 11px 16px;
            border-radius: 12px; font-weight: 600; box-shadow: 0 8px 30px rgba(15,23,42,.25); z-index: 10; display: flex; gap: 8px; align-items: center; }
   .err { color: #B91C1C; font-weight: 600; font-size: 14px; min-height: 1.2em; margin-top: 8px; }
+  /* Family / Security staff switch */
+  .modes { display: grid; grid-template-columns: 1fr 1fr; background: var(--pf-cloud); border-radius: 12px; padding: 4px; margin-bottom: 14px; }
+  .modes button { border: 0; background: transparent; border-radius: 9px; padding: 9px; font: 600 14px var(--font-ui); color: var(--pf-slate-600);
+                  display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
+  .modes button.on { background: #fff; color: var(--pf-midnight); box-shadow: 0 1px 3px rgba(15,23,42,.15); }
+  .sec { display: inline-flex; align-items: center; gap: 4px; font: 700 11px var(--font-ui); letter-spacing: .06em; text-transform: uppercase;
+         background: var(--pf-sky); color: var(--pf-midnight); border-radius: 99px; padding: 2px 8px; vertical-align: 2px; margin-left: 6px; }
+  .out .num.secnum { background: var(--pf-sky); }
 </style>
 </head>
 <body>
@@ -71,16 +80,29 @@
 
 <main>
   <div class="card">
-    <h2><svg class="icon"><use href="/assets/icons.svg#people"/></svg>Give a pager to a family</h2>
+    <h2><svg class="icon"><use href="/assets/icons.svg#people"/></svg><span id="formTitle">Give a pager to a family</span></h2>
+    <div class="modes" role="tablist">
+      <button type="button" class="on" data-mode="family"><svg class="icon"><use href="/assets/icons.svg#people"/></svg>Family</button>
+      <button type="button" data-mode="security"><svg class="icon"><use href="/assets/icons.svg#shield"/></svg>Security staff</button>
+    </div>
     <div id="banner"></div>
     <form id="form" autocomplete="off">
-      <div class="field">
-        <label for="family">Family (last name)</label>
-        <input id="family" maxlength="24" placeholder="Smith" autocapitalize="words">
+      <div id="familyFields">
+        <div class="field">
+          <label for="family">Family (last name)</label>
+          <input id="family" maxlength="24" placeholder="Smith" autocapitalize="words">
+        </div>
+        <label>Children</label>
+        <div id="kids"></div>
+        <button class="btn ghost small" type="button" id="addKid"><svg class="icon"><use href="/assets/icons.svg#plus"/></svg>Add child</button>
       </div>
-      <label>Children</label>
-      <div id="kids"></div>
-      <button class="btn ghost small" type="button" id="addKid"><svg class="icon"><use href="/assets/icons.svg#plus"/></svg>Add child</button>
+      <div id="staffFields" class="hidden">
+        <div class="field">
+          <label for="staff">Security person's name</label>
+          <input id="staff" maxlength="16" placeholder="Steve" autocapitalize="words">
+          <div class="hint">Their pager gets every Call Security and Security Emergency from the classrooms.</div>
+        </div>
+      </div>
 
       <div class="field" style="margin-top:16px">
         <label for="pager">Pager</label>
@@ -151,11 +173,26 @@ function children() {
   return [...$('kids').children].map(r => ({name: r.querySelector('.kname').value.trim(), room: r.querySelector('.kroom').value}))
     .filter(c => c.name);
 }
-function formReady() { return children().length > 0 && children().every(c => c.room); }
+let mode = 'family';
+function setMode(m) {
+  mode = m;
+  document.querySelectorAll('.modes button').forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  $('familyFields').classList.toggle('hidden', m !== 'family');
+  $('staffFields').classList.toggle('hidden', m !== 'security');
+  $('formTitle').textContent = m === 'family' ? 'Give a pager to a family' : 'Give a pager to security';
+  $('err').textContent = '';
+  (m === 'family' ? $('family') : $('staff')).focus();
+}
+document.querySelectorAll('.modes button').forEach(b => b.onclick = () => setMode(b.dataset.mode));
+
+function formReady() {
+  if (mode === 'security') return $('staff').value.trim().length > 0;
+  return children().length > 0 && children().every(c => c.room);
+}
 
 function resetForm() {
-  $('family').value = ''; $('pager').value = ''; $('kids').innerHTML = ''; kidRow(); $('err').textContent = '';
-  setBanner(''); $('family').focus();
+  $('family').value = ''; $('staff').value = ''; $('pager').value = ''; $('kids').innerHTML = ''; kidRow(); $('err').textContent = '';
+  setBanner(''); (mode === 'family' ? $('family') : $('staff')).focus();
 }
 
 // ---------------------------------------------------------------- banners
@@ -177,6 +214,7 @@ function onScan(ev) {
   setBanner('');
   $('pager').value = ev.pager;
   if (formReady()) assign();                         // family already entered: one scan does it
+  else if (mode === 'security') { setBanner(`<span class="grow">Pager <b>${pad(ev.pager)}</b> ready. Type the security person's name, then assign.</span>`, 'ok'); $('staff').focus(); }
   else { setBanner(`<span class="grow">Pager <b>${pad(ev.pager)}</b> ready. Add the family, then assign.</span>`, 'ok');
          ($('family').value ? $('kids').querySelector('.kname') : $('family')).focus(); }
 }
@@ -185,12 +223,18 @@ async function assign() {
   if (busy) return;
   $('err').textContent = '';
   const pager = $('pager').value.trim();
-  if (!children().length) { $('err').textContent = 'Add at least one child'; return; }
-  if (!formReady()) { $('err').textContent = 'Pick a room for each child'; return; }
+  if (mode === 'security') {
+    if (!formReady()) { $('err').textContent = "Type the security person's name"; $('staff').focus(); return; }
+  } else {
+    if (!children().length) { $('err').textContent = 'Add at least one child'; return; }
+    if (!formReady()) { $('err').textContent = 'Pick a room for each child'; return; }
+  }
   if (!pager) { $('err').textContent = 'Scan a pager or type its number'; $('pager').focus(); return; }
   busy = true; $('assignBtn').disabled = true;
   try {
-    const rec = await api('/station/api/desk/assign', {family: $('family').value, children: children(), pager});
+    const rec = await api('/station/api/desk/assign', mode === 'security'
+      ? {role: 'security', staff: $('staff').value, pager}
+      : {family: $('family').value, children: children(), pager});
     toast(ICON('check') + `Pager ${pad(rec.pager)} &rarr; ${esc(rec.label)}`);
     resetForm(); await refresh();
   } catch (e) { $('err').textContent = e.message; }
@@ -260,17 +304,38 @@ function stateLine(a) {
   return `<span class="warn-text">${ICON('alert')}Pager hasn't confirmed: is it on and in range?</span>`;
 }
 
+function findState(l) {
+  if (!l) return '';
+  const t = {paging: 'Security asked to find it', searching: esc(l.guard) + ' is looking for it',
+             found: 'Found' + (l.guard ? ' by ' + esc(l.guard) : ''), stopped: 'Search stopped', timeout: 'Search ended'}[l.state];
+  return t ? `<div class="state"><span class="${l.state === 'found' ? 'ok-text' : 'wait-text'}">${ICON(l.state === 'found' ? 'check' : 'shield')}${t}</span></div>` : '';
+}
+
 function renderOut() {
   $('outCount').textContent = assignments.length;
   if (!assignments.length) { $('out').innerHTML = '<div class="empty">No pagers out yet.</div>'; return; }
   $('out').innerHTML = assignments.map(a => `
     <div class="out">
-      <div class="num">${pad(a.pager)}</div>
-      <div><div class="who">${esc(a.family || a.label)}</div>
-        <div class="kids">${(a.children || []).map(c => esc(c.name) + (c.room ? ' <span class="muted">(' + esc(c.room) + ')</span>' : '')).join(', ') || esc(a.label)}</div>
-        <div class="state">${stateLine(a)}</div></div>
-      <button class="btn ghost small" type="button" data-ret="${a.pager}">Check in</button>
+      <div class="num${a.role === 'security' ? ' secnum' : ''}">${pad(a.pager)}</div>
+      <div>${a.role === 'security'
+        ? `<div class="who">${esc(a.staff)}<span class="sec">${ICON('shield')}Security</span></div><div class="kids">Gets every security call</div>`
+        : `<div class="who">${esc(a.family || a.label)}</div>
+        <div class="kids">${(a.children || []).map(c => esc(c.name) + (c.room ? ' <span class="muted">(' + esc(c.room) + ')</span>' : '')).join(', ') || esc(a.label)}</div>`}
+        <div class="state">${stateLine(a)}</div>${findState(a.locate)}</div>
+      <div class="acts">${a.role === 'security' ? '' : (a.locate && ['paging','searching'].includes(a.locate.state)
+          ? `<button class="btn ghost small" type="button" data-unfind="${a.pager}">Stop search</button>`
+          : `<button class="btn ghost small" type="button" data-find="${a.pager}">Find</button>`)}
+        <button class="btn ghost small" type="button" data-ret="${a.pager}">Check in</button></div>
     </div>`).join('');
+  $('out').querySelectorAll('[data-find]').forEach(b => b.onclick = async () => {
+    if (!confirm(`Ask security to find pager ${pad(b.dataset.find)}? It will buzz and show "we're looking for you".`)) return;
+    try { await api('/station/api/desk/find', {pager: +b.dataset.find}); toast(ICON('shield') + `Security asked to find pager ${pad(b.dataset.find)}`); refresh(); }
+    catch (e) { setBanner(esc(e.message), 'bad'); }
+  });
+  $('out').querySelectorAll('[data-unfind]').forEach(b => b.onclick = async () => {
+    try { await api('/station/api/desk/find_stop', {pager: +b.dataset.unfind}); toast('Search stopped'); refresh(); }
+    catch (e) { setBanner(esc(e.message), 'bad'); }
+  });
   $('out').querySelectorAll('[data-ret]').forEach(b => b.onclick = () => {
     if (confirm(`Check in pager ${pad(b.dataset.ret)}? It goes back to its QR code.`)) returnPager(+b.dataset.ret);
   });

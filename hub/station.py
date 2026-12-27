@@ -152,9 +152,23 @@ def parse_info(line: str) -> dict | None:
     return info
 
 
+def _usb_pid(device: str) -> int | None:
+    for p in list_ports.comports():
+        if p.device == device:
+            return p.pid
+    return None
+
+
 def open_port(device: str, baud: int = 115200, timeout: float = 0.2) -> serial.Serial:
-    """Open without toggling DTR/RTS: on the ESP32-S3's USB-Serial/JTAG port
-    that combination resets the chip."""
+    """Open a board's USB serial port without resetting it.
+
+    The two ESP32-S3 USB modes need different handling:
+      * USB-Serial/JTAG (PID 0x1001, e.g. the Heltec V4): DTR/RTS drive the
+        chip's reset and boot pins, so both stay low.
+      * TinyUSB CDC (e.g. the Vision Master E290): the board drops everything it
+        sends unless the PC raises DTR. Raising DTR alone is safe; the core
+        only resets on a full DTR/RTS sequence (or the 1200-baud touch).
+    """
     s = serial.Serial()
     s.port = device
     s.baudrate = baud
@@ -162,6 +176,11 @@ def open_port(device: str, baud: int = 115200, timeout: float = 0.2) -> serial.S
     s.dtr = False
     s.rts = False
     s.open()
+    if _usb_pid(device) not in (USB_JTAG_PID, None):
+        try:
+            s.dtr = True
+        except OSError:      # not a real USB port (tests use pseudo-terminals)
+            pass
     return s
 
 

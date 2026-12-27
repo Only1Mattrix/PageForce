@@ -44,11 +44,20 @@ enum MsgType : uint8_t {
                        //                  then pagers: flags(1)   repeaters: relayed(4)
   T_ASSIGN    = 0x05,  // hub -> pager   : text(n)  e.g. "Smith family"
   T_CLEAR     = 0x06,  // hub -> pager   : (none)   back to idle screen
-  T_CANCEL    = 0x07,  // hub -> pager   : msg_id(2)
+  T_CANCEL    = 0x07,  // hub -> pager   : msg_id(2) [text]; with text the pager shows
+                       //                  "HANDLED" + text (someone else answered it)
+  // Find my pager (fw 6+)
+  T_LOCATE    = 0x08,  // hub -> pager   : secs(2) [text]  beacon + "we're looking for you"
+                       //                  for secs; secs 0 stops
+  T_BEACON    = 0x09,  // pager -> all   : (none) sent with hops 0 at low power, so only
+                       //                  pagers in direct range hear it; never relayed
+  T_FIND      = 0x0A,  // hub -> pager   : target(2) secs(2) [text]  show the hotter/colder
+                       //                  finder for target's beacons; secs 0 stops
+  T_FOUND     = 0x0B,  // pager -> hub   : target(2)  search over (target's or finder's button)
 };
 
-// Message kinds, matching the teacher app's four actions. EMERGENCY is the
-// only urgent kind (stronger alert pattern on the pager).
+// Message kinds, matching the teacher app's actions. EMERGENCY and
+// SECURITY_EMERGENCY are urgent (inverted screen, stronger alert pattern).
 // STATUS flags byte (pagers)
 static const uint8_t SF_ASSIGNED = 0x01;   // showing a family, not the QR
 
@@ -57,8 +66,11 @@ enum Kind : uint8_t {
   K_EMERGENCY = 1,   // Emergency Page: urgent, needs immediate attention
   K_CLOTHES   = 2,   // Needs Clothes: change of clothing needed
   K_GENERAL   = 3,   // General Message: other non-urgent communication
+  K_SECURITY  = 4,   // Call Security: sent to every security staff pager
+  K_SECURITY_EMERGENCY = 5,  // Security Emergency: urgent, to every security pager
+  K_LAST      = K_SECURITY_EMERGENCY,
 };
-inline bool isUrgent(uint8_t kind) { return kind == K_EMERGENCY; }
+inline bool isUrgent(uint8_t kind) { return kind == K_EMERGENCY || kind == K_SECURITY_EMERGENCY; }
 
 #pragma pack(push, 1)
 struct Header {
