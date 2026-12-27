@@ -17,6 +17,8 @@ the parent presses a button to acknowledge. PageForce is the product; the
 | `include/force_radio.h` | FORCE radio profile (LoRa settings, default frequency) and SX1262 setup |
 | `include/heltec_v4_fem.h` | Heltec V4 amplifier (PA/LNA) control, shared by modem and repeater |
 | `include/pf_bitmaps.h` | 1-bit brand symbol and message icons for the E290 (generated) |
+| `include/pf_oled.h`, `include/pf_modem_screen.h` | Heltec V4 OLED driver, and what the hub modem's screen shows |
+| `include/pf_oled_art.h` | Logo, icons and brand fonts for that screen (generated) |
 | `include/pf_startup_e290.h` | E290 power-on splash, from the brand asset kit |
 | `src/pager/` | Pager firmware for the Vision Master E290 |
 | `src/repeater/` | Repeater firmware for the Heltec V4 |
@@ -33,6 +35,7 @@ the parent presses a button to acknowledge. PageForce is the product; the
 | `hub/config.example.json` | Frequency, staff PIN, rooms, page actions; copy to `config.json` |
 | `scripts/export_firmware.py` | Copies each PlatformIO build into the hub's firmware store |
 | `scripts/make_pager_bitmaps.py` | Regenerates `pf_bitmaps.h` from the brand assets |
+| `scripts/make_oled_bitmaps.py` | Regenerates `pf_oled_art.h` (needs `pip install cairosvg pillow fonttools brotli`) |
 | `boards/`, `variants/` | Board definitions for the Heltec boards |
 
 ## Setting up
@@ -384,9 +387,21 @@ the hub drop duplicate copies the same way. Pagers never relay.
 
 ### Device console (USB serial, 115200)
 Pagers and repeaters accept `id <n>`, `freq <MHz>` and `info`; the modem
-accepts `PING`, `INFO`, `FREQ <MHz>` and `TX <hex>`. Every role answers
+accepts `PING`, `INFO`, `FREQ <MHz>`, `TX <hex>`, and from fw 7 `HUB <pagers> <open pages>`
+(the hub's 5-second heartbeat) and `BYE` (hub closing). Every role answers
 `info` with a machine-readable line the station uses:
-`INFO role=pager board=VM-E290 fw=6 id=7 freq=917.500 batt=4012 mac=aa:bb:...`
+`INFO role=pager board=VM-E290 fw=7 id=7 freq=917.500 batt=4012 mac=aa:bb:...`
+
+### Hub modem screen (fw 7)
+The Heltec's OLED shows the PageForce logo at power-on, then **Waiting for the
+hub** (with moving dots, the frequency and firmware version) until the hub
+software talks to it. While the hub's heartbeat keeps arriving it shows **Hub
+connected**, TX and RX counters that light up as each frame goes out or comes
+in, the frequency, and how many pagers checked in during the last 15 minutes.
+If the hub software closes, crashes or the cable is pulled, it goes back to
+Waiting within 15 seconds (straight away on a normal close). A radio that
+fails to start shows **Radio error** with its code. Against burn-in the picture
+shifts a pixel each minute and dims after 5 minutes with no pages sent.
 
 ### Firmware versions
 `PF_FW_VERSION` in `platformio.ini` is the firmware version for every role.

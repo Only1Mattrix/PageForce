@@ -208,6 +208,7 @@ class Modem:
         self.alive = True              # False once the port fails (unplugged)
         self.board = None
         self.freq = None
+        self.fw = None                 # from PONG; 7+ understands HUB / BYE (screen)
         threading.Thread(target=self._reader, daemon=True).start()
 
     def _reader(self):
@@ -241,6 +242,8 @@ class Modem:
             self.on_log(f"modem {line}")
             self._txok.set()
         elif parts[0] in ("READY", "PONG"):
+            if parts[0] == "PONG" and len(parts) > 2 and parts[2].isdigit():
+                self.fw = int(parts[2])
             self.board = parts[1] if len(parts) > 1 else "?"
             if parts[-1].replace(".", "", 1).isdigit():
                 self.freq = float(parts[-1])
@@ -282,6 +285,19 @@ class Modem:
         self._freq_reply.wait(2.0)
         return self.freq is not None and abs(self.freq - mhz) < 0.0005
 
+    def heartbeat(self, pagers: int, open_pages: int):
+        """Tell the modem the hub software is running, for its screen (fw 7+)."""
+        if (self.fw or 0) >= 7:
+            self._write(f"HUB {pagers} {open_pages}\n")
+
+    def bye(self):
+        if (self.fw or 0) >= 7:
+            try:
+                self._write("BYE\n")
+                self.ser.flush()
+            except (serial.SerialException, OSError):
+                pass
+
     def close(self):
         self._stop = True
         try:
@@ -296,11 +312,14 @@ class RadioLink:
     of the port while the setup station reflashes it."""
 
     RETRY_S = 3
+    HEARTBEAT_S = 5                            # the modem shows "Hub connected" while these arrive
 
-    def __init__(self, port: str | None, on_frame, on_log, on_connect, on_event=None):
+    def __init__(self, port: str | None, on_frame, on_log, on_connect, on_event=None, stats=None):
         self.fixed_port = port                 # None = find it automatically
         self.on_frame, self.on_log, self.on_connect = on_frame, on_log, on_connect
         self.on_event = on_event or (lambda *a, **k: None)
+        self.stats = stats or (lambda: (0, 0))  # (pagers online, open pages), for the modem's screen
+        self._beat = 0.0
         self.m: Modem | None = None
         self.port: str | None = None
         self.info: dict | None = None          # its INFO line (board, fw, mac, freq)
@@ -364,6 +383,7 @@ class RadioLink:
     def close(self):
         self.paused = True
         if self.m:
+            self.m.bye()                       # modem screen: back to "Waiting for the hub"
             self.m.close()
 
     # ---------------------------------------------------------------- background
@@ -376,6 +396,12 @@ class RadioLink:
             time.sleep(self.RETRY_S if not self.connected else 1)
 
     def _step(self):
+        if self.connected and time.time() - self._beat >= self.HEARTBEAT_S:
+            self._beat = time.time()
+            try:
+                self.m.heartbeat(*self.stats())
+            except (serial.SerialException, OSError):
+                pass                           # the reader notices a dead port
         if self.paused or self.connected:
             return
         if self.m:                             # it was connected and the port failed
@@ -471,7 +497,7 @@ class Hub:
         if modem_cls is None:
             # the real radio: found and reconnected automatically
             self.modem = RadioLink(port, self._on_frame, self._log, self._sync_frequency,
-                                   on_event=lambda t, **kw: self.ev(t, **kw))
+                                   on_event=lambda t, **kw: self.ev(t, **kw), stats=self._screen_stats)
         else:
             self.modem = modem_cls(port, self._on_frame, self._log)
             if not self.modem.ping():
@@ -496,6 +522,14 @@ class Hub:
             if rec and rec.get("family"):
                 f.setdefault("family", rec["family"])
         self.events.record(type_, **{k.replace("detail_", ""): v for k, v in f.items()})
+
+    def _screen_stats(self) -> tuple[int, int]:
+        """Pagers heard in the last 15 minutes, and pages still open, for the modem's screen."""
+        now = time.time()
+        with self.lock:
+            pagers = sum(1 for a, s in self.status.items()
+                         if fp.is_pager(a) and now - s.get("heard", 0) < 900)
+            return pagers, len(self.pages)
 
     def radio_state(self) -> dict:
         m = self.modem
