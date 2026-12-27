@@ -966,10 +966,28 @@ class Hub:
 
     # ---------------------------------------------------------------- retries
 
+    def _air_beacon(self, now: float):
+        """A tiny frame from the hub every `air_beacon_s` seconds (default 30), sent
+        with hops 0 so nothing relays it. Repeater screens show its signal, which is
+        how you tell a spot reaches the hub. Pagers ignore it."""
+        every = float(self.cfg.get("air_beacon_s", 30) or 0)
+        if every <= 0 or now - self._last_air_beacon < every:
+            return
+        if isinstance(self.modem, NullModem) or not getattr(self.modem, "connected", True):
+            return
+        self._last_air_beacon = now
+        frame = fp.encode(fp.T_BEACON, fp.ADDR_HUB, fp.ADDR_BROADCAST, self._next_seq(), hops=0)
+        self.modem.send(frame)
+
     def _scheduler(self):
+        self._last_air_beacon = time.time() - float(self.cfg.get("air_beacon_s", 30) or 0) + 5
         while True:
             time.sleep(0.2)
             now = time.time()
+            try:
+                self._air_beacon(now)
+            except Exception as e:        # unplugged mid-send: the radio link reconnects by itself
+                self._log(f"air beacon: {e}")
             with self.lock:
                 pages = [p for p in self.pages.values() if not p.acked_at and not p.cancelled]
             for p in pages:

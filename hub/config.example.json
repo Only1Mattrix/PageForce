@@ -51,5 +51,6 @@
       "text": "SECURITY EMERGENCY - come now",
       "description": "Urgent. Every security pager alerts until each one responds."
     }
-  }
+  },
+  "air_beacon_s": 30
 }

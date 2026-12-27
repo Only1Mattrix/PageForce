@@ -75,6 +75,9 @@ inline bool begin() {
 
 inline void contrast(uint8_t v) { if (present) { cmd(0x81); cmd(v); } }
 
+// Panel on/off (the framebuffer is kept); off draws almost nothing.
+inline void power(bool on) { if (present) cmd(on ? 0xAF : 0xAE); }
+
 inline void clear() { memset(fb, 0, sizeof(fb)); }
 
 inline void pixel(int x, int y, bool on = true) {

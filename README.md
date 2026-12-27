@@ -17,7 +17,8 @@ the parent presses a button to acknowledge. PageForce is the product; the
 | `include/force_radio.h` | FORCE radio profile (LoRa settings, default frequency) and SX1262 setup |
 | `include/heltec_v4_fem.h` | Heltec V4 amplifier (PA/LNA) control, shared by modem and repeater |
 | `include/pf_bitmaps.h` | 1-bit brand symbol and message icons for the E290 (generated) |
-| `include/pf_oled.h`, `include/pf_modem_screen.h` | Heltec V4 OLED driver, and what the hub modem's screen shows |
+| `include/pf_oled.h`, `include/pf_screen_common.h` | Heltec V4 OLED driver and shared screen pieces |
+| `include/pf_modem_screen.h`, `include/pf_repeater_screen.h` | What the hub modem's and the repeaters' screens show |
 | `include/pf_oled_art.h` | Logo, icons and brand fonts for that screen (generated) |
 | `include/pf_startup_e290.h` | E290 power-on splash, from the brand asset kit |
 | `src/pager/` | Pager firmware for the Vision Master E290 |
@@ -306,6 +307,16 @@ blinks three times at power-up and flashes on every relay. The station's Live
 tab shows whether each pager is reached `direct` or `via R1`, and how much
 each repeater relays. Up to three repeaters can be chained.
 
+**Repeater screen (fw 7).** For placing repeaters: it shows the repeater
+number and battery (or USB), the **hub's signal** as bars and dBm, RX and TX
+counters that light up as frames are heard and relayed, and how many pagers it
+heard in the last 15 minutes. The hub sends a tiny beacon every 30 seconds, so
+the signal reading stays current even when nobody is paging; if it's older
+than 45 s the screen shows how old (bars drop to empty after 90 s). Aim for
+three bars or more (about -100 dBm or better) where the repeater will live.
+The screen stays on 10 minutes after power-up, then turns off to save the
+battery; press **PRG** to show it for 2 minutes.
+
 ## Frequency
 FORCE defaults to **917.5 MHz** (the channel spans 917.25-917.75), clear of
 the US defaults for other systems in the 902-928 MHz band:
@@ -362,7 +373,7 @@ little-endian.
 | 0x06 | CLEAR | hub -> pager | none; back to the QR code |
 | 0x07 | CANCEL | hub -> pager | msg_id(2), optional text: with text the pager shows HANDLED and the text (another guard answered) |
 | 0x08 | LOCATE | hub -> pager | secs(2), optional text: beacon and show LOCATING for secs (0 stops); resent every 30 s |
-| 0x09 | BEACON | pager -> all | none; hops 0, low power, never relayed |
+| 0x09 | BEACON | pager -> all, hub -> all | none; hops 0, never relayed. A pager sends it at low power while being found; the hub sends one every 30 s (`air_beacon_s`) so repeater screens can show the hub's signal. Pagers ignore the hub's |
 | 0x0A | FIND | hub -> pager | target(2), secs(2), optional text: show the hotter/colder finder (0 stops) |
 | 0x0B | FOUND | pager -> hub | target(2): the search is over (target's or finder's button) |
 

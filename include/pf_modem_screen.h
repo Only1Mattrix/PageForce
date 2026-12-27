@@ -8,8 +8,7 @@
 //   Error      the radio didn't start
 
 #pragma once
-#include "pf_oled.h"
-#include "pf_oled_art.h"
+#include "pf_screen_common.h"
 
 namespace pfscreen {
 
@@ -25,32 +24,6 @@ struct State {
   uint32_t lastTx = 0, lastRx = 0;   // millis() of the last frame each way
   int16_t error = 0;
 };
-
-static const uint32_t FLASH_MS = 160;   // how long TX / RX stay lit after a frame
-
-using namespace pfoled;
-using namespace pfart;
-
-inline void drawCounter(int x, bool lit, const uint8_t* icon, const char* label, uint32_t n) {
-  const int w = 62, y = 39, h = 13;
-  if (lit) fill(x, y, w, h);
-  else frame(x, y, w, h);
-  bitmap(x + 4, y + 2, icon, ICON_UP_W, ICON_UP_H, !lit);
-  char buf[16];
-  if (n < 10000) snprintf(buf, sizeof(buf), "%s %lu", label, (unsigned long)n);
-  else if (n < 1000000) snprintf(buf, sizeof(buf), "%s %luk", label, (unsigned long)(n / 1000));
-  else snprintf(buf, sizeof(buf), "%s %luM", label, (unsigned long)(n / 1000000));
-  text(FONT_SMALL, x + 17, y, buf, !lit);
-}
-
-// 917.500 -> "917.5 MHz", 915.125 -> "915.125 MHz"
-inline void freqText(char* buf, size_t n, float f) {
-  snprintf(buf, n, "%.3f", f);
-  char* e = buf + strlen(buf) - 1;
-  while (*e == '0') *e-- = '\0';
-  if (*e == '.') *e = '\0';
-  strncat(buf, " MHz", n - strlen(buf) - 1);
-}
 
 inline void draw(const State& s, uint32_t now) {
   clear();

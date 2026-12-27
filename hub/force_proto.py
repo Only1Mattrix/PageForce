@@ -107,8 +107,8 @@ class Frame:
         return TYPE_NAMES.get(self.type, f"0x{self.type:02X}")
 
 
-def encode(type_: int, src: int, dst: int, seq: int, payload: bytes = b"") -> bytes:
-    buf = _HDR.pack(PROTO_VERSION, NET_ID, type_, src, dst, seq & 0xFFFF, DEFAULT_HOPS, VIA_DIRECT) + payload
+def encode(type_: int, src: int, dst: int, seq: int, payload: bytes = b"", hops: int = DEFAULT_HOPS) -> bytes:
+    buf = _HDR.pack(PROTO_VERSION, NET_ID, type_, src, dst, seq & 0xFFFF, hops, VIA_DIRECT) + payload
     if len(buf) > MAX_PACKET:
         raise ValueError(f"frame too long ({len(buf)} > {MAX_PACKET} bytes)")
     return buf
